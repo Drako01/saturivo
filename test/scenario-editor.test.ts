@@ -40,7 +40,8 @@ test("editor payload cannot override policy or target, inject models or unsafe i
   assert.throws(() => parseScenarioEditorInput({ ...input, model: "ramping-vus" },
     target, policy), /Ramping requires/);
   assert.throws(() => parseScenarioEditorInput({ ...input, method: "POST" },
-    target, policy), /GET and HEAD/);
+    target, policy), /Write methods are disabled/);
+  assert.throws(() => parseScenarioEditorInput({ ...input, method: "TRACE" }, target, policy));
   assert.throws(() => parseScenarioEditorInput({ ...input, durationSeconds: "121" },
     target, policy), /Duration/);
   assert.throws(() => parseScenarioEditorInput(null, target, policy), /Invalid scenario/);
@@ -78,7 +79,7 @@ test("explicit measurement phases are bounded and never change the authorized ta
     warmupSeconds: "3", cooldownSeconds: "4" }, target, policy);
   assert.equal(phased.warmupSeconds, 3);
   assert.equal(phased.cooldownSeconds, 4);
-  assert.equal(phased.durationSeconds - phased.warmupSeconds! - phased.cooldownSeconds!, 13);
+  assert.equal(phased.durationSeconds - phased.warmupSeconds - phased.cooldownSeconds, 13);
   assert.notEqual(fingerprintScenario(phased),
     fingerprintScenario({ ...phased, cooldownSeconds: 5 }));
   for (const values of [

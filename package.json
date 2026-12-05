@@ -1,8 +1,8 @@
 {
   "name": "saturivo",
   "displayName": "Saturivo",
-  "description": "Evidence-based load, concurrency and performance diagnostics for local APIs and Go services.",
-  "version": "0.4.1",
+  "description": "Bounded load tests, performance evidence and Go runtime diagnostics for your APIs, inside VS Code and in CI.",
+  "version": "1.0.0",
   "publisher": "armotusitio",
   "author": {
     "name": "Alejandro Daniel Di Stefano",
@@ -71,22 +71,26 @@
       {
         "command": "saturivo.openHome",
         "title": "%command.home%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(dashboard)"
       },
       {
         "command": "saturivo.configureTarget",
         "title": "%command.target%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(globe)"
       },
       {
         "command": "saturivo.checkSetup",
         "title": "%command.checkSetup%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(tools)"
       },
       {
         "command": "saturivo.runSmoke",
         "title": "%command.smoke%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(play)"
       },
       {
         "command": "saturivo.runStress",
@@ -101,17 +105,20 @@
       {
         "command": "saturivo.cancel",
         "title": "%command.cancel%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "saturivo.compare",
         "title": "%command.compare%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(diff)"
       },
       {
         "command": "saturivo.export",
         "title": "%command.export%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(markdown)"
       },
       {
         "command": "saturivo.goRace",
@@ -141,7 +148,8 @@
       {
         "command": "saturivo.exportJson",
         "title": "%command.json%",
-        "category": "Saturivo"
+        "category": "Saturivo",
+        "icon": "$(json)"
       },
       {
         "command": "saturivo.exportSarif",
@@ -187,6 +195,48 @@
         "command": "saturivo.runtimeProbe",
         "title": "%command.runtimeProbe%",
         "category": "Saturivo"
+      },
+      {
+        "command": "saturivo.runScenarioFile",
+        "title": "%command.runScenarioFile%",
+        "category": "Saturivo",
+        "icon": "$(run)"
+      },
+      {
+        "command": "saturivo.newScenarioFile",
+        "title": "%command.newScenarioFile%",
+        "category": "Saturivo",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "saturivo.manageSecrets",
+        "title": "%command.manageSecrets%",
+        "category": "Saturivo",
+        "icon": "$(key)"
+      },
+      {
+        "command": "saturivo.exportHtml",
+        "title": "%command.exportHtml%",
+        "category": "Saturivo",
+        "icon": "$(file-media)"
+      },
+      {
+        "command": "saturivo.openSettings",
+        "title": "%command.openSettings%",
+        "category": "Saturivo",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "saturivo.openWalkthrough",
+        "title": "%command.openWalkthrough%",
+        "category": "Saturivo",
+        "icon": "$(book)"
+      },
+      {
+        "command": "saturivo.showLog",
+        "title": "%command.showLog%",
+        "category": "Saturivo",
+        "icon": "$(output)"
       }
     ],
     "viewsContainers": {
@@ -218,6 +268,34 @@
           "command": "saturivo.cancel",
           "when": "view == saturivo.control && saturivo.busy",
           "group": "navigation@2"
+        },
+        {
+          "command": "saturivo.openWalkthrough",
+          "when": "view == saturivo.control",
+          "group": "1_help@1"
+        },
+        {
+          "command": "saturivo.openSettings",
+          "when": "view == saturivo.control",
+          "group": "1_help@2"
+        },
+        {
+          "command": "saturivo.showLog",
+          "when": "view == saturivo.control",
+          "group": "1_help@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "saturivo.runScenarioFile",
+          "when": "resourceExtname == .json && resourceDirname =~ /\\.saturivo[\\/\\\\]scenarios$/ && !saturivo.busy",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "saturivo.cancel",
+          "when": "saturivo.busy"
         }
       ]
     },
@@ -234,6 +312,12 @@
           "default": false,
           "scope": "application",
           "description": "%setting.remote%"
+        },
+        "saturivo.allowWriteMethods": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%setting.writeMethods%"
         },
         "saturivo.k6Path": {
           "type": "string",
@@ -281,16 +365,94 @@
           "maximum": 1000,
           "default": 100,
           "description": "%setting.historyRetention%"
+        },
+        "saturivo.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "es",
+            "pt-br"
+          ],
+          "enumDescriptions": [
+            "%setting.language.auto%",
+            "English",
+            "Español (Argentina)",
+            "Português (Brasil)"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "description": "%setting.language%"
         }
       }
-    }
+    },
+    "jsonValidation": [
+      {
+        "fileMatch": ".saturivo/scenarios/*.json",
+        "url": "./schemas/scenario.schema.json"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "saturivo.gettingStarted",
+        "title": "%walkthrough.title%",
+        "description": "%walkthrough.description%",
+        "steps": [
+          {
+            "id": "target",
+            "title": "%walkthrough.target.title%",
+            "description": "%walkthrough.target.description%",
+            "media": {
+              "markdown": "media/walkthrough/target.md"
+            },
+            "completionEvents": [
+              "onCommand:saturivo.configureTarget"
+            ]
+          },
+          {
+            "id": "setup",
+            "title": "%walkthrough.setup.title%",
+            "description": "%walkthrough.setup.description%",
+            "media": {
+              "markdown": "media/walkthrough/setup.md"
+            },
+            "completionEvents": [
+              "onCommand:saturivo.checkSetup"
+            ]
+          },
+          {
+            "id": "firstRun",
+            "title": "%walkthrough.firstRun.title%",
+            "description": "%walkthrough.firstRun.description%",
+            "media": {
+              "markdown": "media/walkthrough/firstRun.md"
+            },
+            "completionEvents": [
+              "onCommand:saturivo.runSmoke"
+            ]
+          },
+          {
+            "id": "scenarios",
+            "title": "%walkthrough.scenarios.title%",
+            "description": "%walkthrough.scenarios.description%",
+            "media": {
+              "markdown": "media/walkthrough/scenarios.md"
+            },
+            "completionEvents": [
+              "onCommand:saturivo.newScenarioFile"
+            ]
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
     "test": "npm run build && node scripts/run-tests.cjs",
     "smoke:manifest": "node scripts/verify-manifest.cjs",
-    "verify": "npm run typecheck && npm run test && npm run smoke:manifest && npm run rulesets:check && npm run test:licenses && node --test test/vsix-audit.test.cjs test/release-governance.test.cjs test/rulesets-sync.test.cjs test/coverage-gate.test.cjs test/documentation-sync.test.cjs",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run smoke:manifest && npm run rulesets:check && npm run test:licenses && node --test test/vsix-audit.test.cjs test/release-governance.test.cjs test/rulesets-sync.test.cjs test/coverage-gate.test.cjs test/documentation-sync.test.cjs",
     "package:vsix": "npm run verify && vsce package --no-dependencies --out saturivo.vsix",
     "vscode:prepublish": "npm run build",
     "test:integration:k6": "node scripts/k6-smoke.cjs",
@@ -309,14 +471,27 @@
     "test:integration:websocket": "node scripts/ws-smoke.cjs",
     "test:integration:compose": "node scripts/compose-smoke.cjs",
     "test:integration:network-adversarial": "node scripts/network-adversarial-smoke.cjs",
-    "test:integration:upgrade": "node scripts/verify-vsix-upgrade.cjs"
+    "test:integration:upgrade": "node scripts/verify-vsix-upgrade.cjs",
+    "test:integration:cli": "node scripts/cli-smoke.cjs",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.30",
-    "@types/vscode": "^1.99.0",
+    "@types/vscode": "~1.99.1",
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.2.0",
+    "eslint": "^10.16.0",
     "typescript": "~5.8.3",
-    "@vscode/test-electron": "^3.1.0"
+    "typescript-eslint": "^8.74.0"
   },
-  "icon": "media/saturivo-icon.png"
+  "icon": "media/saturivo-icon.png",
+  "galleryBanner": {
+    "color": "#0B1620",
+    "theme": "dark"
+  },
+  "qna": "https://github.com/Drako01/saturivo/discussions",
+  "bin": {
+    "saturivo": "./out/src/cli/main.js"
+  }
 }

@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { raceFindingsToSarif } from "../src/core/sarif";
-const expectedVersion = (require("../../package.json") as { version: string }).version;
+const expectedVersion = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
 test("SARIF 2.1.0 exports observed race source locations only", () => {
   const report = raceFindingsToSarif([{
     file: resolve("main.go"), line: 17, access: "write" as const,

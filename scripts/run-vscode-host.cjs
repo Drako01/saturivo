@@ -3,14 +3,13 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
-const {
-  downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests,
-} = require("@vscode/test-electron");
+const { downloadAndUnzipVSCode, runTests } = require("@vscode/test-electron");
+const { vscodeCliCommand } = require("./vscode-cli.cjs");
 
 function cli(executable, base, args) {
-  const [binary, ...prefix] = resolveCliArgsFromVSCodeExecutablePath(executable);
+  const { binary, args: prefix, env } = vscodeCliCommand(executable);
   const result = spawnSync(binary, [...prefix, "--extensions-dir", base, ...args], {
-    stdio: "pipe", encoding: "utf8", shell: false, timeout: 90_000,
+    stdio: "pipe", encoding: "utf8", shell: false, timeout: 90_000, env: { ...process.env, ...env },
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error("VS Code CLI failed: " + result.stderr);

@@ -31,7 +31,9 @@ test("strict bounded workloads", () => {
     { ...policy, maxRequests: 200 }), /request budget/);
   assert.throws(() => validateScenario({ ...scenario, virtualUsers: 31 }, policy), /ceiling/);
   assert.throws(() => validateScenario({ ...scenario, durationSeconds: 1000 }, policy), /Duration/);
-  assert.throws(() => validateScenario({ ...scenario, method: "POST" as "GET" }, policy), /GET/);
+  assert.throws(() => validateScenario({ ...scenario, method: "POST" }, policy), /Write methods are disabled/);
+  assert.equal(validateScenario({ ...scenario, method: "POST", body: "{}" }, { ...policy, allowWriteMethods: true }).method, "POST");
+  assert.throws(() => validateScenario({ ...scenario, method: "GET", body: "{}" }, policy), /cannot carry a body/);
   assert.throws(() => validateScenario({ ...scenario, model: "constant-arrival-rate", arrivalRate: 501 }, policy), /rate/);
   assert.equal(validateScenario({ ...scenario, model: "constant-arrival-rate", arrivalRate: 25 }, policy).arrivalRate, 25);
 });

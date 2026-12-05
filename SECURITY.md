@@ -13,7 +13,9 @@ Include reproduction steps and the affected commit/version using **sanitized syn
 ## Current security boundaries
 
 - Workspace Trust is required; untrusted and virtual workspaces are unsupported.
-- Load begins only after an explicit user action. HTTP load is limited to GET/HEAD, with duration, VUs and request-count ceilings.
+- Load begins only after an explicit user action, with duration, VUs and request-count ceilings.
+- POST, PUT, PATCH and DELETE are disabled unless the user enables the application-scoped `saturivo.allowWriteMethods` setting (a workspace cannot enable it), and every write run asks for confirmation.
+- Header values that carry credentials must be `{{secret:NAME}}` references. Secrets live in VS Code secret storage (or `SATURIVO_SECRET_*` for the command line), reach k6 only through its process environment, and are never written to generated scripts, history or reports; a missing secret stops the run before any request. Bodies are stored as a SHA-256 digest and size only.
 - Loopback targets are the default; remote load requires enabling a setting **and** per-run confirmation. Remote use is restricted to systems the tester owns or is authorized to evaluate.
 - k6 redirects are disabled; generated scenarios and subprocesses do not use shell expansion.
 - Process output/time and profile artifact sizes are bounded; cancellation and cleanup are tested, with additional cross-platform edge cases still being audited.

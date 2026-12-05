@@ -32,5 +32,5 @@ test("load report preserves workload hash and removes executable Markdown syntax
   assert(!markdown.includes("**bold**"));
   assert(!markdown.includes("token=secret"));
   assert(markdown.includes("\\!\\[exfil\\]\\("));
-  assert.match(markdown, /Scenario SHA-256: \`[0-9a-f]{64}\`/);
+  assert.match(markdown, /Scenario SHA-256: `[0-9a-f]{64}`/);
 });

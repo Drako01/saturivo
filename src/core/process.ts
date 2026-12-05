@@ -47,7 +47,7 @@ export async function runBoundedProcess(request: ProcessRequest): Promise<Proces
         shell: false, windowsHide: true, detached: process.platform !== "win32",
         ...(request.env ? { env: request.env } : {}),
       });
-    } catch (error) { reject(error); return; }
+    } catch (error) { reject(error instanceof Error ? error : new Error(String(error))); return; }
     let out = "", err = "", used = 0, truncated = false;
     let aborted = false, timedOut = false;
     let spawnError: Error | undefined;

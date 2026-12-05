@@ -29,6 +29,11 @@ export function markdownReport(run: RunResult, comparison?: Comparison,
     ...(run.scenario.target.includes("?") ? [
       "- Privacy: URL query redacted in this Markdown report; the scenario SHA identifies the original workload.",
     ] : []),
+    "- Method: " + run.scenario.method,
+    ...(run.scenario.headers?.length ? ["- Headers: " +
+      run.scenario.headers.map(header => safe(header.name)).join(", ") + " (values not included)"] : []),
+    ...(run.scenario.bodySha256 ? ["- Body: " + (run.scenario.bodyBytes ?? 0) + " bytes, SHA-256 `" +
+      run.scenario.bodySha256 + "` (content not stored)"] : []),
     "- Model: " + run.scenario.model,
     "- VUs: " + run.scenario.virtualUsers,
     "- Duration: " + run.scenario.durationSeconds + " seconds",

@@ -63,6 +63,7 @@ function filenamesFromZip(file) {
     const parts = filename.endsWith("/") ? filename.slice(0, -1).split("/") : filename.split("/");
     assert(Buffer.from(filename, "utf8").equals(nameBuffer) &&
       filename && !filename.includes("\\") && !filename.startsWith("/") &&
+      // eslint-disable-next-line no-control-regex -- ZIP names must not contain control characters.
       !/^[a-z]:/i.test(filename) && !/[\x00-\x1f\x7f]/.test(filename) &&
       parts.every(part => part !== "" && part !== "." && part !== ".."),
       "Unsafe VSIX file path: " + filename);

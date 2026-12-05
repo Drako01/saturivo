@@ -4,4 +4,4 @@ Saturivo does not implement telemetry or require a cloud account. It invokes loc
 
 Results are written to VS Code workspace extension storage as JSON and may contain target URLs, timing and machine characteristics. Reports are exported only when requested. No AI provider is contacted.
 
-Do not embed secrets in URLs, commit reports to public repositories, or run against sensitive production systems. Workspace storage may survive extension uninstallation; users can remove it through their normal filesystem/VS Code data management.
+Request secrets referenced as `{{secret:NAME}}` are kept in VS Code secret storage on your machine and are never written to history, reports or generated scripts; request bodies are recorded only as a SHA-256 digest and size. Do not embed secrets in URLs, commit reports to public repositories, or run against sensitive production systems. Workspace storage may survive extension uninstallation; users can remove it through their normal filesystem/VS Code data management.

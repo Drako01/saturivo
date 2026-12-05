@@ -4,9 +4,9 @@
 
 Saturivo is a public, MIT-licensed Visual Studio Code extension for **local-first load testing and evidence-based concurrency diagnostics**. It is a **pre-release development project**, not a production capacity certification system.
 
-We welcome bug reports, test fixtures, documentation improvements, translations (ES/EN), accessibility feedback, Go profiling cases, and well-scoped engineering contributions.
+We welcome bug reports, test fixtures, documentation improvements, translations (English, Spanish and Portuguese), accessibility feedback, Go profiling cases, and well-scoped engineering contributions.
 
-**En español:** Podés colaborar con código TypeScript, pruebas, ejemplos de Go, documentación, traducciones ES/EN, reportes de errores, seguridad y accesibilidad. Antes de cambios grandes, abrí un issue para acordar alcance y criterios verificables.
+**En español:** Podés colaborar con código TypeScript, pruebas, ejemplos de Go, documentación, traducciones (inglés, español y portugués), reportes de errores, seguridad y accesibilidad. Antes de cambios grandes, abrí un issue para acordar alcance y criterios verificables.
 
 ## Before contributing
 
@@ -37,7 +37,9 @@ Suggested branches: `feat/local-profiler-adapter`, `fix/race-parser-boundary`, `
 | Check | When to run |
 |---|---|
 | `npm run rulesets:check` | Governance files and PR protections |
-| `npm run typecheck` / `npm test` | Changed TypeScript and tests |
+| `npm run typecheck` / `npm run lint` / `npm test` | Changed TypeScript and tests |
+| `npm run test:integration:cli` | The `saturivo` command line, scenario files, reports or request handling (needs k6) |
+| `node scripts/capture-readme.cjs --verify-only` | Control Center markup, styles or client script (needs Chrome or Chromium) |
 | `npm run verify` | Every PR before requesting review |
 | `npm run package:vsix` | Packaging, manifest, icon, release or extension resources |
 | `npm run test:integration:k6` | k6 engine or workload changes; use an authorized disposable local fixture |
@@ -49,7 +51,7 @@ A missing tool, timeout or skipped check is **NOT RUN**, not PASS. Record the ac
 ## Architecture and engineering principles
 
 - Follow **KISS, DRY, YAGNI, SOLID, Clean Code** and strict TypeScript. Prefer small, cohesive modules with explicit types.
-- Keep `src/extension.ts` responsible for VS Code orchestration, `src/ui/` for presentation/i18n, `src/core/` for engines, validation and evidence, and `test/` for reproducible cases.
+- Respect the layers in [ARCHITECTURE.md](ARCHITECTURE.md): `src/core` (no VS Code imports), `src/ui` (rendering), `src/host` (VS Code integration), `src/cli` (command line) and `src/i18n`. Every user-facing string goes through `src/i18n`; add the key in English, Spanish and Portuguese (a test checks parity and placeholders).
 - Preserve command IDs, schemas, historical reports, telemetry/privacy guarantees and safety limits unless there is a reviewed migration.
 - Add positive, negative and regression tests with fixture data. Test expected failures, resource cleanup and cancellation; no tests against third-party/production targets.
 - Distinguish measured facts, inconclusive results, statistical uncertainty and hypotheses. Never label a profiler snapshot as a proven leak.

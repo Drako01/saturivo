@@ -133,6 +133,10 @@ jobs:
         run: npm run test:integration:regression
         env:
           K6_NO_USAGE_REPORT: 'true'
+      - name: Verify the saturivo command line end to end (write method, secret, reports, exit codes)
+        run: npm run test:integration:cli
+        env:
+          K6_NO_USAGE_REPORT: 'true'
 
   extension-host:
     name: Real VS Code Extension Host (Linux)

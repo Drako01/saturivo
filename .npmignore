@@ -1,0 +1,20 @@
+# The npm package carries the command line only; the extension ships as a VSIX.
+.github/
+.vscode/
+.vscode-test/
+docs/
+media/
+scripts/
+src/
+test/
+out/test/
+reports/
+node_modules/
+*.vsix
+*.vsix.sha256
+*.tgz
+saturivo-sbom.cdx.json
+saturivo.release.json
+eslint.config.mjs
+tsconfig.json
+.vscodeignore

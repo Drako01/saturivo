@@ -82,7 +82,7 @@ export async function pinnedTargetHosts(
       resolver(host),
       new Promise<never>((_resolve, reject) => {
         abortHandler = () => reject(new Error("Cancelled"));
-        signal.addEventListener("abort", abortHandler!, { once: true });
+        signal.addEventListener("abort", abortHandler, { once: true });
         timeout = setTimeout(() => reject(new Error("Target DNS deadline exceeded")), 5000);
       }),
     ]);

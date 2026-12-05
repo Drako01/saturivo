@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Drako01/saturivo/main/schemas/scenario.schema.json",
+  "title": "Saturivo scenario",
+  "description": "A bounded load test kept in .saturivo/scenarios/. Saturivo validates it again before any request is sent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "durationSeconds", "virtualUsers"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1, "description": "Scenario file format version." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Shown in the Control Center and in reports." },
+    "target": {
+      "type": "string",
+      "format": "uri",
+      "description": "URL to test. Omit it to use the saturivo.target setting. Remote hosts also require saturivo.allowRemoteTargets."
+    },
+    "method": {
+      "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+      "default": "GET",
+      "description": "POST, PUT, PATCH and DELETE require saturivo.allowWriteMethods and a confirmation on every run."
+    },
+    "model": {
+      "enum": ["constant-vus", "constant-arrival-rate", "ramping-vus"],
+      "default": "constant-vus",
+      "description": "Closed loop (fixed users), open loop (fixed arrivals per second) or staged ramp."
+    },
+    "durationSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
+    "virtualUsers": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Also capped by saturivo.maxVirtualUsers." },
+    "arrivalRate": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Arrivals per second; only for constant-arrival-rate." },
+    "stages": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "description": "Only for ramping-vus. Durations must add up to durationSeconds.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["durationSeconds", "targetVus"],
+        "properties": {
+          "durationSeconds": { "type": "integer", "minimum": 1 },
+          "targetVus": { "type": "integer", "minimum": 0, "maximum": 100 }
+        }
+      }
+    },
+    "warmupSeconds": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Excluded from measured percentiles." },
+    "cooldownSeconds": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Excluded from measured percentiles." },
+    "maxRequests": { "type": "integer", "minimum": 100, "maximum": 100000, "description": "Hard request budget for the whole run." },
+    "slo": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Service level objectives evaluated after the run.",
+      "properties": {
+        "maxP95Ms": { "type": "number", "minimum": 1, "maximum": 120000 },
+        "maxP99Ms": { "type": "number", "minimum": 1, "maximum": 120000 },
+        "maxErrorPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "minThroughputRps": { "type": "number", "minimum": 0.01, "maximum": 1000000 }
+      }
+    },
+    "headers": {
+      "type": "object",
+      "maxProperties": 20,
+      "description": "Request headers. Credentials must use {{secret:NAME}} references; values are never stored in history.",
+      "propertyNames": { "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$" },
+      "additionalProperties": { "type": "string", "maxLength": 4096 }
+    },
+    "body": {
+      "type": "string",
+      "description": "Request body for write methods (up to 16 KB). May contain {{secret:NAME}} references. History keeps only its SHA-256 digest."
+    }
+  }
+}

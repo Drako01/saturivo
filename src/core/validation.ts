@@ -1,13 +1,16 @@
 import { LIMITS } from "./limits";
 import { isIP } from "node:net";
-import type { Scenario } from "./types";
+import type { RampStage, Scenario } from "./types";
 import { assertValidSlo } from "./slo";
 import { isPublicIp } from "./network-safety";
+import { isHttpMethod, isWriteMethod, validateBody, validateHeaders } from "./http-request";
 
 export interface TargetPolicy {
   readonly allowRemoteTargets: boolean;
   readonly maxVirtualUsers: number;
   readonly maxRequests?: number;
+  /** POST/PUT/PATCH/DELETE can change data; they stay off unless the user enables them. */
+  readonly allowWriteMethods?: boolean;
 }
 
 export function isLoopbackHost(hostname: string): boolean {
@@ -38,7 +41,13 @@ export function assertAllowedTarget(raw: string, policy: TargetPolicy): URL {
 
 export function validateScenario(input: Scenario, policy: TargetPolicy): Scenario {
   assertAllowedTarget(input.target, policy);
-  if (input.method !== "GET" && input.method !== "HEAD") throw new Error("Only read-only GET/HEAD requests are supported");
+  if (!isHttpMethod(input.method)) throw new Error("Unsupported HTTP method");
+  if (isWriteMethod(input.method) && policy.allowWriteMethods !== true) {
+    throw new Error("Write methods are disabled. Enable saturivo.allowWriteMethods to send " + input.method + " requests.");
+  }
+  const headers = input.headers === undefined ? undefined : validateHeaders(input.headers);
+  const body = validateBody(input.method, input.body);
+  if (input.bodySha256 !== undefined && body !== undefined) throw new Error("A scenario carries either a body or its digest");
   if (!["constant-vus", "constant-arrival-rate", "ramping-vus"].includes(input.model)) throw new Error("Unsupported load model");
   if (!Number.isInteger(input.durationSeconds) || input.durationSeconds < LIMITS.duration.min || input.durationSeconds > LIMITS.duration.max) throw new Error("Duration must be 5–120 seconds");
   if (!Number.isInteger(policy.maxVirtualUsers) || policy.maxVirtualUsers < LIMITS.virtualUsers.min || policy.maxVirtualUsers > LIMITS.virtualUsers.max) throw new Error("Invalid hard virtual-user ceiling");
@@ -52,7 +61,8 @@ export function validateScenario(input: Scenario, policy: TargetPolicy): Scenari
       input.stages.length < LIMITS.stageCount.min || input.stages.length > LIMITS.stageCount.max) {
       throw new Error("Ramping workloads require version 2 and 2–8 stages");
     }
-    const stages = input.stages;
+    // Array.isArray widens readonly arrays to any[]; restore the declared element type.
+    const stages: readonly RampStage[] = input.stages;
     for (const stage of stages) {
       if (!Number.isInteger(stage.durationSeconds) || stage.durationSeconds < LIMITS.stageDuration.min ||
         !Number.isInteger(stage.targetVus) || stage.targetVus < 0 ||
@@ -90,7 +100,7 @@ export function validateScenario(input: Scenario, policy: TargetPolicy): Scenari
   }
   if (input.slo) assertValidSlo(input.slo);
   if (!input.id || !input.name || input.name.length > 80) throw new Error("Invalid scenario identity");
-  return { ...input, maxRequests };
+  return { ...input, maxRequests, ...(headers ? { headers } : {}) };
 }
 
 export function isRemoteTarget(raw: string): boolean {

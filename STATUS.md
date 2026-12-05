@@ -1,28 +1,38 @@
-# Saturivo — estado verificable (2026-11-11)
+# Saturivo — estado verificable
 
-**Versión publicada verificada:** 0.3.1 estable, sin Preview — [GitHub Release v0.3.1](https://github.com/Drako01/saturivo/releases/tag/v0.3.1), publicada el 10/11/2026. [Workflow de publicación](https://github.com/Drako01/saturivo/actions/runs/42871351253): success.
+**Versión actual: Saturivo 1.0.0.** Se publica en Visual Studio Marketplace, Open VSX y GitHub Releases desde
+`main` protegido mediante `publish.yml`, con el mismo VSIX verificado para los tres destinos. La versión anterior
+publicada es la 0.4.1.
 
-**Versión fuente propuesta:** 0.4.1 (incluye el alcance de 0.4.0, que quedó etiquetada pero nunca publicada, más el fix del job `release-tag`). **Estado: NO PUBLICADO** hasta que CI de PR, merge y release verifiquen la revisión exacta.
+## Alcance de 1.0.0
 
-## Alcance 0.4.0
+- Centro de control rediseñado: próximo paso guiado, indicadores con variación, gráficos con tabla de valores,
+  ejecución en vivo con progreso y Cancelar, y barra de estado.
+- Métodos de escritura (POST, PUT, PATCH, DELETE) con cabeceras, cuerpo y secretos en el almacén seguro de VS Code.
+- Archivos de escenario versionables con esquema JSON y la línea de comandos `saturivo` para CI (JUnit, Markdown,
+  HTML y JSON).
+- Español, inglés y portugués en toda la interfaz, comandos, configuración, informes y documentación.
+- Compatibilidad: el historial anterior se sigue leyendo y las cargas GET/HEAD conservan su huella.
 
-- Evidencia HTTP estricta: reconciliación de contadores por status y rechazo de métricas inválidas.
-- Historial confiable: archivos corruptos no desplazan ni podan informes válidos.
-- Privacidad WebSocket: query strings ocultos en informes y output.
-- Verificación voluntaria de instalación: versiones locales de k6 y Go, configuración de destino y guía ES/EN; no genera tráfico de carga.
-- UI y branding: se preservan logo, Activity Bar, colores, tipografía, estructura, capturas previas y estilo de controles.
+## Verificación automatizada
 
-## Seguridad y CI/CD
+| Control | Cómo se ejecuta |
+| --- | --- |
+| Tipos, lint, tests unitarios y de regresión con cobertura (core ≥ 90 %, ciclo de vida ≥ 80 %) | `npm run verify` |
+| k6 real contra servicios locales, regresión 3×3, runtimes Go/Node/Python, WebSocket | Jobs de integración de CI |
+| Línea de comandos de punta a punta con k6 real (método de escritura, secreto, informes, códigos de salida) | `npm run test:integration:cli` |
+| Interacciones del centro de control en Chromium (teclado, estudio, historial, ejecución en vivo) | `node scripts/capture-readme.cjs --verify-only` |
+| Extension Host real de VS Code 1.99 (todos los comandos registrados, carga real y cancelación) | `npm run test:integration:vscode` |
+| Instalación y actualización del VSIX en Linux, Windows y macOS | Job de CI de artefactos |
 
-- Se conserva el gate de siete jobs de CI en PR y publicación solo desde `main` protegido, con evidencia del mismo árbol y SHA.
-- Se mantiene la publicación OIDC separada a Marketplace/Open VSX, VSIX checksum, manifiesto, SBOM y tags inmutables.
-- Las vulnerabilidades solo de desarrollo se clasifican según alcanzabilidad; no se bloquean como runtime sin evidencia.
-- Ningún PASS se afirma sobre el SHA nuevo antes del resultado de GitHub Actions.
+## Pendientes declarados
 
-## Pendientes explícitos
+- Revisión manual con lectores de pantalla (NVDA, VoiceOver) y zoom al 200 %. La navegación por teclado, los
+  roles ARIA y el alto contraste están cubiertos por pruebas automatizadas, pero eso no reemplaza una sesión
+  con tecnologías de asistencia.
+- Validación manual en hosts remotos (WSL, Remote-SSH, Dev Containers) según [REMOTE_VALIDATION.md](docs/REMOTE_VALIDATION.md).
+- Publicación de la línea de comandos en npm: hoy se instala desde el tag de GitHub
+  (`npx github:Drako01/saturivo#v1.0.0`).
 
-- Ejecutar/verificar CI exact-head para la nueva rama (siete jobs) y pruebas reales de integración incluidas.
-- QA manual de accesibilidad con lector de pantalla, instalación/upgrade en entornos remotos WSL/SSH/Containers y dispositivos de asistencia.
-- Verificar Marketplace, Open VSX y GitHub Release si se decide fusionar la propuesta (fuera del alcance del PR).
-
-Documentación: [auditoría](docs/AUDITORIA_TECNICA_SATURIVO_2026-11-11.md), [roadmap](docs/UPGRADE_ROADMAP_SATURIVO_2026-11-11.md), [release checklist](docs/RELEASE_0_4_0_CHECKLIST.md).
+Documentación: [README](README.md), [revisión de UX](docs/UX_REVIEW.md), [arquitectura](ARCHITECTURE.md),
+[proceso de release](docs/RELEASE_AUTOMATION.md).
