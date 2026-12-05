@@ -8,12 +8,11 @@ export async function run(): Promise<void> {
   await extension.activate();
   // Control Center must be reachable as an editor tab, not just a narrow sidebar.
   const commands = await vscode.commands.getCommands(true);
-  for (const command of [
-    "saturivo.openHome", "saturivo.runSmoke", "saturivo.cancel", "saturivo.checkSetup",
-    "saturivo.goRace", "saturivo.navigateRace", "saturivo.captureGoProfile", "saturivo.configureSlo",
-    "saturivo.capacityPilot", "saturivo.correlateGo", "saturivo.runRamp", "saturivo.importJson", "saturivo.clearProfiles",
-    "saturivo.websocketProbe",
-  ]) assert(commands.includes(command), "Expected command registered: " + command);
+  // Every contributed command must be registered: the manifest is the contract.
+  const contributed = (extension.packageJSON as { contributes: { commands: { command: string }[] } })
+    .contributes.commands.map(item => item.command);
+  assert(contributed.length >= 30, "Expected the full command set in the manifest");
+  for (const command of contributed) assert(commands.includes(command), "Expected command registered: " + command);
 
   let requests = 0;
   const server = createServer((_req, res) => { requests++; res.end("ok"); });
@@ -32,6 +31,12 @@ export async function run(): Promise<void> {
     try {
       await configuration.update("k6Path", undefined, vscode.ConfigurationTarget.Workspace);
     } catch { /* No workspace value was persisted. */ }
+    // Write methods are application-scoped: a repository cannot switch them on for the user.
+    try {
+      await configuration.update("allowWriteMethods", true, vscode.ConfigurationTarget.Workspace);
+    } catch { /* VS Code rejects application-scoped settings in a workspace. */ }
+    assert.equal(vscode.workspace.getConfiguration("saturivo").get("allowWriteMethods"), false,
+      "Workspace must not enable write methods");
     await configuration.update("target", "http://127.0.0.1:" + address.port + "/",
       vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand("saturivo.openHome");

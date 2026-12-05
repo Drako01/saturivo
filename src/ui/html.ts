@@ -1,571 +1,626 @@
+/**
+ * Control Center renderer. The host renders every region on its side with
+ * escaped values; the page only swaps regions that changed, so focus, scroll
+ * and form edits survive updates. No network assets, no telemetry.
+ */
 import { randomBytes } from "node:crypto";
 import type { RunResult } from "../core/types";
 import { fingerprintScenario } from "../core/fingerprint";
 import { compareRuns } from "../core/comparison";
-import { translate } from "./localize";
 import { redactTargetForDisplay } from "../core/display-privacy";
 import { saturivoVersion } from "../core/version";
 import { LIMITS } from "../core/limits";
+import { PRESETS, presetScenario } from "../core/presets";
+import { WRITE_METHODS, HTTP_METHODS } from "../core/http-request";
+import { LANGUAGE_CHOICES, LOCALE_TAGS, translator, type Language, type LanguageChoice, type MessageKey, type Translator } from "../i18n";
+import { CONTROL_CENTER_CLIENT } from "./control-center-client";
+import { CONTROL_CENTER_STYLE } from "./control-center-style";
+import {
+  nextStep, STAGES, unavailable, type ControlAction, type ControlFacts, type NextStepId, type UnavailableReason,
+} from "./control-center-model";
+import { RunCharts, runFindings, sloVerdict } from "./run-charts";
+import { count, dateLabel, escapeHtml, numeric, percentChange } from "./format";
+import { icon, type IconName } from "./icons";
+
+export { escapeHtml } from "./format";
+
+/** What is running now. Load runs know their duration, so progress is determinate. */
+export type Activity =
+  | { readonly kind: "load"; readonly label: string; readonly durationSeconds: number;
+      readonly warmupSeconds: number; readonly cooldownSeconds: number; readonly elapsedMs: number }
+  | { readonly kind: "task"; readonly label: string };
+
+export type NoticeTone = "info" | "success" | "warning" | "error";
+export interface Notice { readonly tone: NoticeTone; readonly text: string }
 
 export interface DashboardState {
+  readonly language: Language;
+  readonly languageChoice: LanguageChoice;
   readonly target: string;
   /** VS Code remote extension host identifier; absent for a local workspace. */
   readonly remoteName?: string;
-  readonly busy: boolean;
+  readonly facts: ControlFacts;
   readonly latest?: RunResult;
   readonly history: readonly RunResult[];
-  readonly message: string;
-  readonly allowRemoteTargets?: boolean;
-  readonly durationSeconds?: number;
-  readonly maxVirtualUsers?: number;
-  readonly maxRequests?: number;
-  readonly sloMaxP95Ms?: number;
-}
-// Canonical gauge mark from media/saturivo-logo.svg (without wordmark).
-const saturivoMark = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 188 188\" aria-hidden=\"true\" focusable=\"false\"><defs><linearGradient id=\"saturivo-mark-cyan\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">\n      <stop offset=\"0%\" stop-color=\"#55E5E0\"/>\n      <stop offset=\"100%\" stop-color=\"#15B9CD\"/>\n    </linearGradient><linearGradient id=\"saturivo-mark-orange\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">\n      <stop offset=\"0%\" stop-color=\"#FFB568\"/>\n      <stop offset=\"100%\" stop-color=\"#FF8F43\"/>\n    </linearGradient></defs>\n    <rect x=\"0\" y=\"0\" width=\"188\" height=\"188\" rx=\"36\" fill=\"#0C1822\" stroke=\"#255D6B\" stroke-width=\"3\"/>\n    <path d=\"M39 123a60 60 0 0 1 120 0\" fill=\"none\" stroke=\"url(#saturivo-mark-cyan)\" stroke-width=\"11\" stroke-linecap=\"round\"/>\n    <path d=\"M54 119l-10-3M73 82l-7-9M94 71V59M116 82l7-9M134 118l10-3\" fill=\"none\" stroke=\"#D9F5F6\" stroke-width=\"4.8\" stroke-linecap=\"round\"/>\n    <rect x=\"77\" y=\"128\" width=\"14\" height=\"26\" rx=\"3\" fill=\"#168A9D\"/>\n    <rect x=\"98\" y=\"113\" width=\"14\" height=\"41\" rx=\"3\" fill=\"#19B3C4\"/>\n    <rect x=\"119\" y=\"94\" width=\"14\" height=\"60\" rx=\"3\" fill=\"url(#saturivo-mark-cyan)\"/>\n    <path d=\"M93 123l49-43\" fill=\"none\" stroke=\"url(#saturivo-mark-orange)\" stroke-width=\"7\" stroke-linecap=\"round\"/>\n    <circle cx=\"93\" cy=\"123\" r=\"11\" fill=\"#FFB568\"/>\n    <circle cx=\"93\" cy=\"123\" r=\"4.5\" fill=\"#18232E\"/>\n    <path d=\"M48 163h92\" stroke=\"#2E5D67\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n  </svg>";
-const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const numeric = (n: number | undefined, decimals = 2): string =>
-  n !== undefined && Number.isFinite(n) ? n.toFixed(decimals) : "—";
-const count = (n: number | undefined): string =>
-  n !== undefined && Number.isFinite(n) ? new Intl.NumberFormat("en-US").format(n) : "—";
-function dateLabel(raw: string, locale: string): string {
-  const date = new Date(raw);
-  if (!Number.isFinite(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(locale.startsWith("es") ? "es-AR" : "en-US", {
-    dateStyle: "medium", timeStyle: "short",
-  }).format(date);
+  readonly notice?: Notice;
+  readonly activity?: Activity;
+  readonly toolchain?: { readonly k6?: string; readonly go?: string };
+  readonly secretNames: readonly string[];
+  readonly allowRemoteTargets: boolean;
+  readonly allowWriteMethods: boolean;
+  readonly durationSeconds: number;
+  readonly maxVirtualUsers: number;
+  readonly maxRequests: number;
+  readonly sloMaxP95Ms: number;
 }
 
-/** Chart is labeled observational evidence, not a claim of statistical significance. */
-function trend(runs: readonly RunResult[], t: (key: string) => string, locale: string): string {
-  const data = runs.slice(0, 12).reverse().filter(x => Number.isFinite(x.metrics.p95Ms));
-  if (!data.length) return '<div class="empty">' + t("noChartData") + '</div>';
-  const ceiling = Math.max(1, ...data.map(x => x.metrics.p95Ms));
-  const positions = data.map((run, i) => ({
-    x: data.length === 1 ? 300 : 30 + (540 * i / (data.length - 1)),
-    y: 160 - (Math.max(0, run.metrics.p95Ms) / ceiling) * 128,
-    run,
-  }));
-  return '<svg class="plot" viewBox="0 0 600 190" role="img" aria-label="' + t("chartA11y") + '">' +
-    '<path class="gridline" d="M30 32H570 M30 96H570 M30 160H570"/>' +
-    '<polyline class="series" points="' + positions.map(p => p.x + ',' + p.y).join(' ') + '"/>' +
-    positions.map(p => '<circle class="point" cx="' + p.x + '" cy="' + p.y +
-      '" r="4.5"><title>' + escapeHtml(dateLabel(p.run.startedAt, locale)) + ': ' +
-      numeric(p.run.metrics.p95Ms) + ' ms</title></circle>').join('') +
-    '</svg><div class="axis"><span>0 ms</span><span>' + t("observedPeak") + ': ' +
-    numeric(ceiling) + ' ms</span></div>' +
-    '<details class="chart-data"><summary>' + t("chartDataTable") + '</summary>' +
-    '<div class="table-wrap"><table><thead><tr><th scope="col">' + t("chartRunDate") +
-    '</th><th scope="col">' + t("p95") + '</th></tr></thead><tbody>' +
-    data.map(run => '<tr><td>' + escapeHtml(dateLabel(run.startedAt, locale)) +
-      '</td><td class="num">' + numeric(run.metrics.p95Ms) + ' ms</td></tr>').join('') +
-    '</tbody></table></div></details>';
-}
+export const REGION_IDS = ["header", "status", "next", "overview", "load", "history", "diagnostics", "help"] as const;
+export type RegionId = (typeof REGION_IDS)[number];
+export type Regions = Readonly<Record<RegionId, string>>;
 
-/** No network assets, no telemetry, CSP with per-render nonce. All actions use VS Code commands. */
-export function dashboard(state: DashboardState, locale: string): string {
-  const t = (key: string): string => escapeHtml(translate(locale, key));
-  const nonce = randomBytes(16).toString("hex");
-  const metric = state.latest?.metrics;
-  const busy = state.busy;
-  const button = (action: string, label: string, kind: "primary"|"secondary"|"danger" = "secondary", disabled = false): string =>
-    '<button type="button" class="button button-' + kind + '" data-action="' + action + '"' +
-    (disabled ? ' disabled' : '') + '>' + t(label) + '</button>';
-  const tab = (key: string, initial: boolean): string =>
-    '<button type="button" role="tab" id="tab-' + key + '" aria-controls="view-' + key +
-    '" aria-selected="' + initial + '" tabindex="' + (initial ? 0 : -1) +
-    '" data-tab="' + key + '">' + t('tab_' + key) + '</button>';
+const TABS: readonly { readonly id: Exclude<RegionId, "header" | "status" | "next">; readonly icon: IconName; readonly label: MessageKey }[] = [
+  { id: "overview", icon: "gauge", label: "tabOverview" },
+  { id: "load", icon: "flask", label: "tabLoad" },
+  { id: "history", icon: "history", label: "tabHistory" },
+  { id: "diagnostics", icon: "braces", label: "tabDiagnostics" },
+  { id: "help", icon: "help", label: "tabHelp" },
+];
 
-  const hasEvidence = state.history.length > 0;
-  const guidance = '<section class="workflow" aria-labelledby="workflow-title">' +
-    '<div class="workflow-heading"><div><span class="eyebrow">' + t("workflowEyebrow") +
-    '</span><h2 id="workflow-title">' + t("workflowTitle") +
-    '</h2><p>' + t("workflowDescription") + '</p></div>' +
-    '<span class="workflow-progress">' + (hasEvidence ? t("workflowHasEvidence") : t("workflowGettingStarted")) +
-    '</span></div><ol class="workflow-steps">' +
-    '<li class="workflow-step"><div class="step-index" aria-hidden="true">01</div><div class="step-content"><h3>' +
-    t("workflowTargetTitle") + '</h3><p>' + t("workflowTargetDescription") +
-    '</p><button type="button" class="inline-action" data-action="configureTarget">' +
-    t("workflowTargetAction") + '<span aria-hidden="true"> ↗</span></button></div></li>' +
-    '<li class="workflow-step"><div class="step-index" aria-hidden="true">02</div><div class="step-content"><h3>' +
-    t("workflowLoadTitle") + '</h3><p>' + t("workflowLoadDescription") +
-    '</p><button type="button" class="inline-action" data-tab="load">' +
-    t("workflowLoadAction") + '<span aria-hidden="true"> →</span></button></div></li>' +
-    '<li class="workflow-step' + (hasEvidence ? ' complete' : '') +
-    '"><div class="step-index" aria-hidden="true">03</div><div class="step-content"><h3>' +
-    t("workflowEvidenceTitle") + '</h3><p>' + t("workflowEvidenceDescription") +
-    '</p><button type="button" class="inline-action" data-tab="history">' +
-    t("workflowEvidenceAction") + '<span aria-hidden="true"> →</span></button></div></li>' +
-    '</ol></section>';
+const REASON_KEYS: Readonly<Record<UnavailableReason, MessageKey>> = {
+  restricted: "reasonRestricted", busy: "reasonBusy", invalidTarget: "reasonInvalidTarget",
+  noRuns: "reasonNoRuns", needsTwoRuns: "reasonNeedsTwoRuns", noRaceFindings: "reasonNoRaceFindings",
+  needsSlo: "reasonNeedsSlo", needsLoopback: "reasonNeedsLoopback",
+};
 
-  const cards = ([
-    ['p95', metric ? numeric(metric.p95Ms) + ' ms' : '—', 'cardLatency'],
-    ['rps', metric ? numeric(metric.requestsPerSecond) : '—', 'cardRps'],
-    ['errors', metric ? numeric(metric.failedRate * 100) + '%' : '—', 'cardErrors'],
-    ['requests', count(metric?.requests), 'cardRequests'],
-  ] as const).map(([label, value, detail]) =>
-    '<article class="metric"><div class="metric-label">' + t(label) + '</div>' +
-    '<strong class="metric-value">' + escapeHtml(value) + '</strong>' +
-    '<span class="metric-detail">' + t(detail) + '</span></article>').join('');
+const STEP_KEYS: Readonly<Record<NextStepId, readonly [MessageKey, MessageKey]>> = {
+  restricted: ["stepRestrictedTitle", "stepRestrictedBody"],
+  fixTarget: ["stepFixTargetTitle", "stepFixTargetBody"],
+  checkSetup: ["stepCheckSetupTitle", "stepCheckSetupBody"],
+  installK6: ["stepInstallK6Title", "stepInstallK6Body"],
+  firstRun: ["stepFirstRunTitle", "stepFirstRunBody"],
+  running: ["stepRunningTitle", "stepRunningBody"],
+  repeat: ["stepRepeatTitle", "stepRepeatBody"],
+  compare: ["stepCompareTitle", "stepCompareBody"],
+};
 
-  const latest = state.latest;
-  const previous = latest ? state.history.find(run =>
-    run.id !== latest.id &&
-    fingerprintScenario(run.scenario) === fingerprintScenario(latest.scenario)) : undefined;
-  const difference = latest && previous ? compareRuns(previous, latest) : undefined;
-  const comparator = difference ? '<article class="panel comparison-panel">' +
-    '<div class="panel-heading"><div><h3>' + t("comparisonPreviewTitle") +
-    '</h3><p>' + t("comparisonPreviewHelp") +
-    '</p></div><span class="small-badge">' + escapeHtml(difference.status) + '</span></div>' +
-    '<div class="comparison-grid"><div><span>' + t("comparisonBaseline") +
-    '</span><strong>' + numeric(previous!.metrics.p95Ms) + ' ms</strong></div>' +
-    '<div><span>' + t("comparisonLatest") +
-    '</span><strong>' + numeric(latest!.metrics.p95Ms) + ' ms</strong></div>' +
-    '<div><span>' + t("comparisonDelta") +
-    '</span><strong>' + numeric(difference.deltaP95Percent) + '%</strong></div></div>' +
-    '<p>' + t(difference.comparable ? "comparisonPreviewCaution" : "comparisonInconclusive") +
-    '</p><div class="action-row">' +
-    button("compare", "compare", "secondary", busy) + '</div></article>' : "";
+const ACTION_LABELS: Readonly<Record<ControlAction, MessageKey>> = {
+  configureTarget: "actionConfigureTarget", checkSetup: "actionCheckSetup", configureSlo: "actionConfigureSlo",
+  runSmoke: "actionRunSmoke", runStress: "actionRun", runArrival: "actionRun", runRamp: "actionRun",
+  runScenarioFile: "actionRunScenarioFile", newScenarioFile: "actionNewScenarioFile",
+  manageSecrets: "actionManageSecrets", capacityPilot: "actionCapacityPilot",
+  websocketProbe: "actionWebsocketProbe", cancel: "actionCancel", compare: "actionCompare",
+  export: "actionExportMarkdown", exportHtml: "actionExportHtml", exportJson: "actionExportJson",
+  importJson: "actionImportJson", clearHistory: "actionClearHistory", goRace: "actionGoRace",
+  navigateRace: "actionNavigateRace", exportSarif: "actionExportSarif", goBench: "actionGoBench",
+  captureGoProfile: "actionCaptureProfile", clearProfiles: "actionClearProfiles",
+  correlateGo: "actionCorrelateGo", runtimeProbe: "actionRuntimeProbe", openSettings: "actionOpenSettings",
+  openWalkthrough: "actionOpenWalkthrough", showLog: "actionShowLog",
+};
 
-  const historyItems = state.history.slice(0, 30);
-  const historyRows = historyItems.map((run, index) => {
-    const status = run.sloAssessment?.status ?? 'not-configured';
-    const safeStatus = ['pass', 'fail', 'inconclusive', 'not-configured'].includes(status) ? status : 'unknown';
-    return '<tr><th scope="row" class="run-identity"><strong>' + escapeHtml(run.scenario.name) +
-      '</strong><small>' + escapeHtml(dateLabel(run.startedAt, locale)) +
-      '</small></th><td>' + escapeHtml(run.scenario.model) + '</td><td class="num">' +
-      numeric(run.metrics.p95Ms) + ' ms</td><td class="num">' + numeric(run.metrics.requestsPerSecond) +
-      '</td><td><span class="status status-' + safeStatus + '">' +
-      t('status_' + safeStatus) + '</span></td><td><button type="button" class="inline-action run-inspect" ' +
-      'data-inspect-run="' + escapeHtml(run.id) + '" aria-controls="run-detail-' + index +
-      '" aria-expanded="' + (index === 0 ? 'true' : 'false') + '">' + t('inspectRun') +
-      '</button></td></tr>';
-  }).join('');
-  const historyTable = historyRows
-    ? '<div class="table-wrap"><table><caption class="sr-only">' + t('history') +
-      '</caption><thead><tr><th scope="col">' + t('scenario') +
-      '</th><th scope="col">' + t('model') + '</th><th scope="col" class="num">' +
-      t('p95') + '</th><th scope="col" class="num">' + t('rps') +
-      '</th><th scope="col">' + t('slo') + '</th><th scope="col">' +
-      t('inspection') + '</th></tr></thead><tbody>' + historyRows + '</tbody></table></div>'
-    : '<div class="empty-state"><div class="empty-symbol" aria-hidden="true">◎</div>' +
-      '<h3>' + t("emptyEvidenceTitle") + '</h3><p>' + t("emptyHistory") +
-      '</p><button type="button" class="button button-primary" data-tab="load">' +
-      t("emptyEvidenceAction") + '</button><span class="empty-caution">' +
-      t("historyPrivacy") + '</span></div>';
+const ACTION_ICONS: Partial<Record<ControlAction, IconName>> = {
+  configureTarget: "target", checkSetup: "shield", configureSlo: "gauge", runSmoke: "play", runStress: "play",
+  runArrival: "play", runRamp: "play", runScenarioFile: "file", newScenarioFile: "file", manageSecrets: "key",
+  capacityPilot: "bolt", websocketProbe: "plug", cancel: "stop", compare: "compare", export: "download",
+  exportHtml: "download", exportJson: "download", importJson: "upload", clearHistory: "trash",
+  goRace: "route", navigateRace: "external", exportSarif: "download", goBench: "bolt",
+  captureGoProfile: "cpu", clearProfiles: "trash", correlateGo: "layers", runtimeProbe: "cpu",
+  openSettings: "settings", openWalkthrough: "help", showLog: "log",
+};
 
-  // Render measured values server-side, never trusting HTML or injecting JSON into the webview.
-  const runDetails = historyItems.map((run, index) => {
-    const status = run.sloAssessment?.status ?? 'not-configured';
-    const safeStatus = ['pass', 'fail', 'inconclusive', 'not-configured'].includes(status) ? status : 'unknown';
-    const measurements: Array<[string, string]> = [
-      ['p50', numeric(run.metrics.p50Ms) + ' ms'],
-      ['p95', numeric(run.metrics.p95Ms) + ' ms'],
-      ['p99', numeric(run.metrics.p99Ms) + ' ms'],
-      ['avg', numeric(run.metrics.avgMs) + ' ms'],
-      ['rps', numeric(run.metrics.requestsPerSecond)],
-      ['requests', count(run.metrics.requests)],
-      ...(run.metrics.totalRequests !== undefined ?
-        [['totalRequests', count(run.metrics.totalRequests)] as [string, string]] : []),
-      ['errors', numeric(run.metrics.failedRate * 100) + '%'],
-      ['dropped', count(run.metrics.droppedIterations)],
+const MODEL_KEYS: Readonly<Record<string, MessageKey>> = {
+  "constant-vus": "modelClosed", "constant-arrival-rate": "modelOpen", "ramping-vus": "modelRamp",
+};
+
+/** The Saturivo gauge mark (media/saturivo-logo.svg without the wordmark). */
+const SATURIVO_MARK = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 188 188\" aria-hidden=\"true\" focusable=\"false\"><defs><linearGradient id=\"saturivo-mark-cyan\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"#55E5E0\"/><stop offset=\"100%\" stop-color=\"#15B9CD\"/></linearGradient><linearGradient id=\"saturivo-mark-orange\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"#FFB568\"/><stop offset=\"100%\" stop-color=\"#FF8F43\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"188\" height=\"188\" rx=\"36\" fill=\"#0C1822\" stroke=\"#255D6B\" stroke-width=\"3\"/><path d=\"M39 123a60 60 0 0 1 120 0\" fill=\"none\" stroke=\"url(#saturivo-mark-cyan)\" stroke-width=\"11\" stroke-linecap=\"round\"/><path d=\"M54 119l-10-3M73 82l-7-9M94 71V59M116 82l7-9M134 118l10-3\" fill=\"none\" stroke=\"#D9F5F6\" stroke-width=\"4.8\" stroke-linecap=\"round\"/><rect x=\"77\" y=\"128\" width=\"14\" height=\"26\" rx=\"3\" fill=\"#168A9D\"/><rect x=\"98\" y=\"113\" width=\"14\" height=\"41\" rx=\"3\" fill=\"#19B3C4\"/><rect x=\"119\" y=\"94\" width=\"14\" height=\"60\" rx=\"3\" fill=\"url(#saturivo-mark-cyan)\"/><path d=\"M93 123l49-43\" fill=\"none\" stroke=\"url(#saturivo-mark-orange)\" stroke-width=\"7\" stroke-linecap=\"round\"/><circle cx=\"93\" cy=\"123\" r=\"11\" fill=\"#FFB568\"/><circle cx=\"93\" cy=\"123\" r=\"4.5\" fill=\"#18232E\"/><path d=\"M48 163h92\" stroke=\"#2E5D67\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>";
+
+class View {
+  readonly t: Translator;
+  readonly charts: RunCharts;
+  readonly locale: string;
+  constructor(readonly state: DashboardState) {
+    this.t = translator(state.language);
+    this.locale = LOCALE_TAGS[state.language];
+    this.charts = new RunCharts(this.t, this.locale, iso => this.date(iso));
+  }
+  text(key: MessageKey, ...args: readonly (string | number)[]): string { return escapeHtml(this.t(key, ...args)); }
+  date(iso: string): string { return dateLabel(iso, this.locale); }
+
+  /**
+   * A command button. When the model says the action is unavailable it is
+   * disabled and says why, both as a tooltip and to screen readers.
+   */
+  button(action: ControlAction, kind: "primary" | "secondary" | "quiet" | "danger" = "secondary",
+    label: MessageKey = ACTION_LABELS[action]): string {
+    const reason = unavailable(action, this.state.facts);
+    const why = reason && !(reason === "busy" && action !== "cancel") ? this.t(REASON_KEYS[reason]) : undefined;
+    const glyph = ACTION_ICONS[action];
+    return '<button type="button" class="btn btn-' + kind + '" data-action="' + action + '"' +
+      (reason ? ' disabled' : '') + (why ? ' title="' + escapeHtml(why) + '"' : '') + '>' +
+      (glyph ? icon(glyph) : '') + '<span>' + this.text(label) + '</span>' +
+      (why ? '<span class="visually-hidden">. ' + escapeHtml(why) + '</span>' : '') + '</button>';
+  }
+
+  /** A visible explanation when the main action of a card cannot run now. */
+  lockNote(action: ControlAction): string {
+    const reason = unavailable(action, this.state.facts);
+    if (!reason || reason === "busy") return "";
+    return '<p class="note locked">' + icon("info") + '<span>' + this.text(REASON_KEYS[reason]) + '</span></p>';
+  }
+
+  pill(tone: string, label: string): string {
+    return '<span class="pill tone-' + tone + '">' + escapeHtml(label) + '</span>';
+  }
+
+  sloPill(run: RunResult | undefined): string {
+    const verdict = sloVerdict(run);
+    return this.pill(verdict.tone, this.t(verdict.key));
+  }
+
+  modelLabel(model: string): string { return this.t(MODEL_KEYS[model] ?? "modelClosed"); }
+
+  /** The most recent other run with the same workload fingerprint as the latest. */
+  baseline(): RunResult | undefined {
+    const latest = this.state.latest;
+    if (!latest) return undefined;
+    const print = fingerprintScenario(latest.scenario);
+    return this.state.history.find(run => run.id !== latest.id && fingerprintScenario(run.scenario) === print);
+  }
+
+  header(): string {
+    const { state } = this;
+    const busy = state.facts.busy;
+    const host = state.remoteName
+      ? this.text("hostRemote", state.remoteName.slice(0, 80)) : this.text("hostLocal");
+    const languages = LANGUAGE_CHOICES.map(choice => '<option value="' + choice + '"' +
+      (choice === state.languageChoice ? ' selected' : '') + '>' +
+      this.text(choice === "auto" ? "languageAuto" : choice === "en" ? "languageEn" :
+        choice === "es" ? "languageEs" : "languagePt") + '</option>').join('');
+    return '<div class="brand"><span class="logo">' + SATURIVO_MARK + '</span><div><h1>Saturivo</h1>' +
+      '<span class="tagline">' + this.text("tagline") + '</span></div><span class="version">v' +
+      escapeHtml(saturivoVersion()) + '</span></div>' +
+      '<div class="target-chip"><span class="chip-label">' + this.text("target") + '</span>' +
+      '<code>' + escapeHtml(redactTargetForDisplay(state.target)) + '</code>' +
+      '<span class="host" title="' + this.text(state.remoteName ? "hostRemoteHint" : "hostLocalHint") + '">' +
+      host + '</span>' + this.button("configureTarget", "quiet", "actionEdit") + '</div>' +
+      '<div class="header-tools"><label class="language"><span class="visually-hidden">' +
+      this.text("languageLabel") + '</span>' + icon("wave") + '<select id="language" aria-label="' +
+      this.text("languageLabel") + '">' + languages + '</select></label>' +
+      '<span class="state ' + (busy ? 'busy' : 'ready') + '"><span class="dot" aria-hidden="true"></span>' +
+      this.text(busy ? "stateBusy" : "stateReady") + '</span></div>';
+  }
+
+  status(): string {
+    const { activity, notice } = this.state;
+    const live = activity ? this.live(activity) : "";
+    const message = notice ? '<p class="notice tone-' + notice.tone + '">' +
+      icon(notice.tone === "error" ? "alert" : notice.tone === "success" ? "check" : "info") +
+      '<span>' + escapeHtml(notice.text) + '</span></p>' : "";
+    return live + message;
+  }
+
+  live(activity: Activity): string {
+    if (activity.kind === "task") {
+      return '<div class="live" data-live="task"><div class="live-head"><span class="live-badge">' +
+        this.text("liveBadge") + '</span><strong>' + escapeHtml(activity.label) + '</strong>' +
+        this.button("cancel", "danger") + '</div><div class="track indeterminate" role="progressbar" aria-label="' +
+        this.text("progressIndeterminate") + '"><span></span></div></div>';
+    }
+    const total = activity.durationSeconds;
+    const measured = total - activity.warmupSeconds - activity.cooldownSeconds;
+    const phases = [
+      ["warmup", activity.warmupSeconds, "phaseWarmup"], ["measurement", measured, "phaseMeasurement"],
+      ["cooldown", activity.cooldownSeconds, "phaseCooldown"],
+    ] as const;
+    const elapsed = Math.min(total, Math.max(0, activity.elapsedMs / 1000));
+    const percent = Math.round(elapsed / total * 100);
+    return '<div class="live" data-live="load" data-total="' + total + '" data-elapsed-ms="' +
+      Math.round(activity.elapsedMs) + '" data-warmup="' + activity.warmupSeconds + '" data-cooldown="' +
+      activity.cooldownSeconds + '"><div class="live-head"><span class="live-badge">' + this.text("liveBadge") +
+      '</span><strong>' + escapeHtml(activity.label) + '</strong><span class="live-time" data-live-time>' +
+      this.text("liveElapsed", Math.round(elapsed), total) + '</span>' + this.button("cancel", "danger") + '</div>' +
+      '<div class="track" role="progressbar" aria-label="' + this.text("liveProgress") + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+      percent + '" aria-valuetext="' + this.text("liveElapsed", Math.round(elapsed), total) + '">' +
+      '<span class="fill" data-live-fill></span>' + phases.filter(([, seconds]) => seconds > 0).map(([id, seconds, key]) =>
+        '<span class="phase phase-' + id + '" data-seconds="' + seconds + '" title="' + this.text(key) + ' · ' + seconds +
+        ' s"></span>').join('') + '</div><p class="live-phase" data-live-phase data-phase-labels="' +
+      escapeHtml(JSON.stringify({ warmup: this.t("phaseWarmup"), measurement: this.t("phaseMeasurement"),
+        cooldown: this.t("phaseCooldown") })) + '">' + this.text("phaseMeasurement") + '</p></div>';
+  }
+
+  next(): string {
+    const step = nextStep(this.state.facts);
+    const [title, body] = STEP_KEYS[step.id];
+    const actions = (step.primary ? this.button(step.primary, step.primary === "cancel" ? "danger" : "primary") : "") +
+      step.secondary.map(action => this.button(action, "secondary")).join('');
+    const stages = STAGES.map((stage, index) => {
+      const state = index < step.done ? "done" : index === step.stage ? "current" : "todo";
+      return '<li class="' + state + '"' + (state === "current" ? ' aria-current="step"' : '') + '><span class="label">' +
+        this.text(stage === "target" ? "stageTarget" : stage === "setup" ? "stageSetup" :
+          stage === "firstRun" ? "stageFirstRun" : "stageCompare") + '</span>' +
+        (state === "done" ? '<span class="visually-hidden"> · ' + this.text("stageDone") + '</span>' : '') + '</li>';
+    }).join('');
+    const tone = step.id === "installK6" || step.id === "fixTarget" || step.id === "restricted" ? " attention" : "";
+    return '<div class="next' + tone + '"><div class="hero"><span class="medal" aria-hidden="true">' +
+      icon(step.id === "running" ? "wave" : step.id === "compare" ? "compare" : tone ? "alert" : "gauge") +
+      '</span><div class="copy"><span class="eyebrow">' + this.text("nextEyebrow") + '</span><h2>' +
+      this.text(title) + '</h2><p>' + this.text(body) + '</p><div class="actions">' + actions + '</div></div></div>' +
+      '<ol class="stages" aria-label="' + this.text("stagesLabel") + '">' + stages + '</ol></div>';
+  }
+
+  kpis(): string {
+    const latest = this.state.latest;
+    const baseline = this.baseline();
+    const metric = latest?.metrics;
+    const tile = (label: MessageKey, value: string, hint: MessageKey, current?: number, previous?: number,
+      higherIsBetter = false): string => {
+      const change = current !== undefined && previous !== undefined ? percentChange(previous, current) : undefined;
+      const delta = change === undefined ? '<span class="kpi-hint">' + this.text(hint) + '</span>' : (() => {
+        const direction = Math.abs(change) < 0.5 ? "same" : (change > 0) === higherIsBetter ? "better" : "worse";
+        return '<span class="delta delta-' + direction + '">' + (direction === "same" ? "＝" : change > 0 ? "▲" : "▼") +
+          ' ' + numeric(Math.abs(change), 1) + '% · ' + this.text(direction === "same" ? "deltaSame" :
+            direction === "better" ? "deltaBetter" : "deltaWorse") + '</span>';
+      })();
+      return '<article class="kpi"><span class="kpi-label">' + this.text(label) + '</span><strong class="kpi-value">' +
+        escapeHtml(value) + '</strong>' + delta + '</article>';
+    };
+    return '<div class="kpis">' +
+      tile("kpiP95", metric ? numeric(metric.p95Ms) + " ms" : "—", "kpiP95Hint", metric?.p95Ms, baseline?.metrics.p95Ms) +
+      tile("kpiThroughput", metric ? numeric(metric.requestsPerSecond) + " req/s" : "—", "kpiThroughputHint",
+        metric?.requestsPerSecond, baseline?.metrics.requestsPerSecond, true) +
+      tile("kpiErrors", metric ? numeric(metric.failedRate * 100) + " %" : "—", "kpiErrorsHint",
+        metric ? metric.failedRate * 100 : undefined, baseline ? baseline.metrics.failedRate * 100 : undefined) +
+      tile("kpiRequests", count(metric?.requests, this.locale), "kpiRequestsHint") + '</div>';
+  }
+
+  overview(): string {
+    const { state } = this;
+    const latest = state.latest;
+    if (!latest) {
+      return '<div class="empty-state"><span class="empty-mark">' + SATURIVO_MARK + '</span><h2>' +
+        this.text("emptyTitle") + '</h2><p>' + this.text("emptyBody") + '</p><div class="actions">' +
+        '<button type="button" class="btn btn-secondary" data-tab="load">' + icon("flask") + '<span>' +
+        this.text("emptyOpenStudio") + '</span></button>' + this.button("openWalkthrough", "quiet") +
+        '</div><p class="note">' + this.text("privacyLocal") + '</p></div>';
+    }
+    const slo = latest.scenario.slo?.maxP95Ms ?? (state.sloMaxP95Ms > 0 ? state.sloMaxP95Ms : undefined);
+    const percentiles = this.charts.latency(latest);
+    const statuses = this.charts.statuses(latest);
+    const trend = this.charts.trend(state.history, slo);
+    const baseline = this.baseline();
+    const comparison = baseline ? this.comparison(baseline, latest) : "";
+    const warnings = runFindings(latest);
+    return '<div class="section-head"><div><span class="eyebrow">' + this.text("latestEyebrow") + '</span><h2>' +
+      escapeHtml(latest.scenario.name) + '</h2><p class="meta">' + escapeHtml(this.date(latest.startedAt)) + ' · ' +
+      escapeHtml(latest.scenario.method) + ' · ' + escapeHtml(this.modelLabel(latest.scenario.model)) + ' · ' +
+      this.text("vusCount", latest.scenario.virtualUsers) + '</p></div>' + this.sloPill(latest) + '</div>' +
+      this.kpis() +
+      '<div class="grid two">' +
+      this.card(this.t("chartLatencyTitle"), this.t("chartLatencyHelp"), percentiles || this.emptyChart()) +
+      this.card(this.t("chartStatusTitle"), this.t("chartStatusHelp"), statuses || this.emptyChart("chartStatusMissing")) +
+      '</div>' +
+      (trend ? this.card(this.t("chartTrendTitle"), this.t("chartTrendHelp"), trend) : "") +
+      comparison +
+      (warnings.length ? '<section class="card"><h3>' + this.text("findingsTitle") + '</h3><ul class="findings">' +
+        warnings.slice(0, 8).map(item => '<li>' + icon("alert") + '<span>' + escapeHtml(item) + '</span></li>').join('') +
+        '</ul></section>' : "") +
+      '<p class="note">' + this.text("evidenceCaution") + '</p>';
+  }
+
+  comparison(baseline: RunResult, latest: RunResult): string {
+    const result = compareRuns(baseline, latest);
+    const verdict: MessageKey = result.status === "improvement" ? "verdictImprovement" :
+      result.status === "regression" ? "verdictRegression" : result.status === "stable" ? "verdictStable" : "verdictInconclusive";
+    const tone = result.status === "improvement" ? "good" : result.status === "regression" ? "critical" :
+      result.status === "stable" ? "neutral" : "warning";
+    const chart = this.charts.comparison(baseline, latest);
+    return '<section class="card"><div class="card-head"><div><h3>' + this.text("comparisonTitle") + '</h3><p>' +
+      this.text(result.comparable ? "comparisonHelp" : "comparisonNotComparable") + '</p></div>' +
+      this.pill(tone, this.t(verdict)) + '</div>' + chart + '<div class="actions">' + this.button("compare") +
+      '</div></section>';
+  }
+
+  emptyChart(key: MessageKey = "chartEmpty"): string { return '<p class="chart-empty">' + this.text(key) + '</p>'; }
+
+  card(title: string, help: string, body: string, extra = ""): string {
+    return '<section class="card"><div class="card-head"><div><h3>' + escapeHtml(title) + '</h3><p>' +
+      escapeHtml(help) + '</p></div>' + extra + '</div>' + body + '</section>';
+  }
+
+  load(): string {
+    const presets = ([
+      ["runSmoke", "presetSmoke", "presetSmokeBody", "modelClosed", "smoke"],
+      ["runStress", "presetStress", "presetStressBody", "modelClosed", "stress"],
+      ["runArrival", "presetArrival", "presetArrivalBody", "modelOpen", "arrival"],
+      ["runRamp", "presetRamp", "presetRampBody", "modelRamp", "ramp"],
+    ] as const).map(([action, title, body, model, shape]) =>
+      '<article class="tile preset"><div class="shape shape-' + shape + '" aria-hidden="true">' +
+      '<span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+      '<span class="eyebrow">' + this.text(model) + '</span><h3>' + this.text(title) + '</h3><p>' + this.text(body) +
+      '</p><div class="tile-actions">' + this.button(action) +
+      '<button type="button" class="link" data-preset="' + shape + '"' + (this.state.facts.busy ? ' disabled' : '') + '>' +
+      this.text("presetCustomize") + '</button></div></article>').join('');
+    return '<div class="section-head"><div><span class="eyebrow">' + this.text("loadEyebrow") + '</span><h2>' +
+      this.text("loadTitle") + '</h2><p>' + this.text("loadIntro") + '</p></div></div>' +
+      this.lockNote("runSmoke") + '<div class="tiles four">' + presets + '</div>' + this.studio() +
+      '<div class="grid two">' + this.scenarioFiles() + this.guardrails() + '</div>' +
+      '<div class="grid two">' + this.websocket() + this.capacity() + '</div>';
+  }
+
+  studio(): string {
+    const { state } = this;
+    const field = (name: string, label: MessageKey, value: number, min: number, max: number, hint?: MessageKey): string =>
+      '<label class="field"><span>' + this.text(label) + '</span><input type="number" inputmode="numeric" name="' + name +
+      '" required min="' + min + '" max="' + max + '" step="1" value="' + value + '"' +
+      (hint ? ' aria-describedby="hint-' + name + '"' : '') + '>' +
+      (hint ? '<small id="hint-' + name + '">' + this.text(hint) + '</small>' : '') + '</label>';
+    const methods = HTTP_METHODS.map(method => '<option value="' + method + '"' +
+      (WRITE_METHODS.includes(method) && !state.allowWriteMethods ? ' disabled' : '') + '>' + method +
+      (WRITE_METHODS.includes(method) && !state.allowWriteMethods ? ' — ' + this.text("methodDisabled") : '') +
+      '</option>').join('');
+    const disabled = unavailable("runSmoke", state.facts) !== undefined;
+    return '<section class="card studio" aria-labelledby="studio-title"><div class="card-head"><div><h3 id="studio-title">' +
+      this.text("studioTitle") + '</h3><p>' + this.text("studioIntro") + '</p></div><span class="pill tone-neutral">' +
+      this.text("studioBadge") + '</span></div><div class="studio-grid"><form id="custom-scenario" novalidate>' +
+      '<fieldset><legend>' + this.text("studioWorkload") + '</legend><div class="fields">' +
+      '<label class="field wide"><span>' + this.text("fieldName") + '</span><input type="text" name="name" maxlength="80" required value="' +
+      this.text("studioDefaultName") + '"></label>' +
+      '<label class="field"><span>' + this.text("fieldModel") + '</span><select name="model"><option value="constant-vus">' +
+      this.text("modelClosed") + '</option><option value="constant-arrival-rate">' + this.text("modelOpen") +
+      '</option><option value="ramping-vus">' + this.text("modelRamp") + '</option></select></label>' +
+      field("durationSeconds", "fieldDuration", state.durationSeconds, LIMITS.duration.min, LIMITS.duration.max) +
+      field("virtualUsers", "fieldVus", Math.min(5, state.maxVirtualUsers), LIMITS.virtualUsers.min, state.maxVirtualUsers) +
+      field("arrivalRate", "fieldArrival", 10, LIMITS.arrivalRate.min, LIMITS.arrivalRate.max) +
+      '<label class="field wide"><span>' + this.text("fieldStages") + '</span><input type="text" name="stages" maxlength="160" value="5:2,5:0" aria-describedby="hint-stages"><small id="hint-stages">' +
+      this.text("fieldStagesHint") + '</small></label>' +
+      field("warmupSeconds", "fieldWarmup", 0, LIMITS.phases.min, LIMITS.phases.max) +
+      field("cooldownSeconds", "fieldCooldown", 0, LIMITS.phases.min, LIMITS.phases.max) +
+      '</div></fieldset><fieldset><legend>' + this.text("studioRequest") + '</legend><div class="fields">' +
+      '<label class="field"><span>' + this.text("fieldMethod") + '</span><select name="method">' + methods + '</select></label>' +
+      '<p class="field wide target-note"><span>' + this.text("fieldTarget") + '</span><code>' +
+      escapeHtml(redactTargetForDisplay(state.target)) + '</code></p>' +
+      '<label class="field wide"><span>' + this.text("fieldHeaders") + '</span><textarea name="headers" rows="3" maxlength="4000" spellcheck="false" aria-describedby="hint-headers" placeholder="Accept: application/json"></textarea><small id="hint-headers">' +
+      this.text("fieldHeadersHint") + '</small></label>' +
+      '<label class="field wide" data-write-only><span>' + this.text("fieldBody") + '</span><textarea name="body" rows="4" maxlength="16384" spellcheck="false" aria-describedby="hint-body"></textarea><small id="hint-body">' +
+      this.text("fieldBodyHint") + '</small></label>' +
+      '<p class="callout tone-warning wide" data-write-only role="note">' + icon("alert") + '<span>' +
+      this.text("writeWarning") + '</span></p>' +
+      (state.secretNames.length ? '<p class="field wide secrets-note"><span>' + this.text("secretsAvailable") + '</span><code>' +
+        state.secretNames.map(name => escapeHtml("{{secret:" + name + "}}")).join(' ') + '</code></p>' : '') +
+      '</div></fieldset><fieldset><legend>' + this.text("studioLimits") + '</legend><div class="fields">' +
+      field("maxRequests", "fieldMaxRequests", state.maxRequests, LIMITS.maxRequests.min, state.maxRequests) +
+      field("maxP95Ms", "fieldP95", state.sloMaxP95Ms, LIMITS.maxP95Ms.min, LIMITS.maxP95Ms.max, "fieldP95Hint") +
+      '</div></fieldset><div class="actions"><button type="submit" class="btn btn-primary"' + (disabled ? ' disabled' : '') + '>' +
+      icon("play") + '<span>' + this.text("studioRun") + '</span></button>' +
+      '<button type="button" class="btn btn-secondary" data-save-scenario' + (state.facts.busy ? ' disabled' : '') + '>' +
+      icon("file") + '<span>' + this.text("studioSave") + '</span></button></div>' +
+      '<p class="note">' + this.text("studioDisclaimer") + '</p></form>' +
+      '<aside class="preview" aria-labelledby="preview-title"><span class="eyebrow">' + this.text("previewEyebrow") +
+      '</span><h4 id="preview-title">' + this.text("previewTitle") + '</h4>' +
+      '<dl class="preview-facts"><div><dt>' + this.text("previewModel") + '</dt><dd id="preview-model">—</dd></div>' +
+      '<div><dt>' + this.text("previewDuration") + '</dt><dd id="preview-duration">—</dd></div>' +
+      '<div><dt>' + this.text("previewVus") + '</dt><dd id="preview-vus">—</dd></div>' +
+      '<div><dt>' + this.text("previewBudget") + '</dt><dd id="preview-budget">—</dd></div></dl>' +
+      '<div id="preview-stage-chart" class="stage-chart" role="img" aria-label="' + this.text("previewShapeA11y") + '"></div>' +
+      '<div id="preview-phase-track" class="phase-track" role="img" aria-label="' + this.text("previewPhasesA11y") + '">' +
+      '<span data-phase="warmup"></span><span data-phase="measurement"></span><span data-phase="cooldown"></span></div>' +
+      '<p class="note" id="preview-phase-summary"></p>' +
+      '<p class="callout" id="preview-warning" role="status" aria-live="polite">' + this.text("previewReady") + '</p>' +
+      '<p class="note">' + icon("shield") + ' ' + this.text("previewSafety") + '</p></aside></div></section>';
+  }
+
+  scenarioFiles(): string {
+    return '<section class="card"><div class="card-head"><div><h3>' + this.text("filesTitle") + '</h3><p>' +
+      this.text("filesIntro") + '</p></div><span class="pill tone-neutral">.saturivo/scenarios</span></div>' +
+      '<div class="actions">' + this.button("runScenarioFile", "secondary") + this.button("newScenarioFile", "quiet") +
+      this.button("manageSecrets", "quiet") + '</div>' + this.lockNote("runScenarioFile") + '</section>';
+  }
+
+  guardrails(): string {
+    const { state } = this;
+    const row = (label: MessageKey, value: string): string =>
+      '<div><dt>' + this.text(label) + '</dt><dd>' + escapeHtml(value) + '</dd></div>';
+    return '<section class="card"><div class="card-head"><div><h3>' + this.text("guardrailsTitle") + '</h3><p>' +
+      this.text("guardrailsIntro") + '</p></div></div><dl class="facts">' +
+      row("fieldDuration", state.durationSeconds + " s") + row("fieldVus", String(state.maxVirtualUsers)) +
+      row("fieldMaxRequests", count(state.maxRequests, this.locale)) +
+      row("guardrailSlo", state.sloMaxP95Ms > 0 ? state.sloMaxP95Ms + " ms" : this.t("sloNotConfigured")) +
+      row("guardrailRemote", this.t(state.allowRemoteTargets ? "enabled" : "disabled")) +
+      row("guardrailWrite", this.t(state.allowWriteMethods ? "enabled" : "disabled")) +
+      '</dl><div class="actions">' + this.button("configureSlo", "secondary") + this.button("openSettings", "quiet") +
+      '</div></section>';
+  }
+
+  websocket(): string {
+    return '<section class="card"><div class="card-head"><div><h3>' + this.text("websocketTitle") + '</h3><p>' +
+      this.text("websocketIntro") + '</p></div><span class="pill tone-neutral">WebSocket</span></div><div class="actions">' +
+      this.button("websocketProbe") + '</div>' + this.lockNote("websocketProbe") + '</section>';
+  }
+
+  capacity(): string {
+    return '<section class="card"><div class="card-head"><div><h3>' + this.text("capacityTitle") + '</h3><p>' +
+      this.text("capacityIntro") + '</p></div><span class="pill tone-warning">' + this.text("experimental") +
+      '</span></div><div class="actions">' + this.button("capacityPilot") + '</div>' + this.lockNote("capacityPilot") +
+      '<p class="note">' + this.text("capacityCaution") + '</p></section>';
+  }
+
+  history(): string {
+    const { state } = this;
+    const toolbar = '<div class="actions">' + this.button("importJson", "quiet") + this.button("exportHtml", "quiet") +
+      this.button("export", "quiet") + this.button("exportJson", "quiet") + this.button("compare", "secondary") + '</div>';
+    const head = '<div class="section-head"><div><span class="eyebrow">' + this.text("historyEyebrow") + '</span><h2>' +
+      this.text("historyTitle") + '</h2><p>' + this.text("historyIntro") + '</p></div>' + toolbar + '</div>';
+    if (!state.history.length) {
+      return head + '<div class="empty-state compact"><h3>' + this.text("historyEmptyTitle") + '</h3><p>' +
+        this.text("historyEmptyBody") + '</p><button type="button" class="btn btn-secondary" data-tab="load">' +
+        icon("flask") + '<span>' + this.text("emptyOpenStudio") + '</span></button></div>';
+    }
+    const items = state.history.slice(0, 30);
+    const rows = items.map((run, index) => '<tr><th scope="row"><strong>' + escapeHtml(run.scenario.name) +
+      '</strong><small>' + escapeHtml(this.date(run.startedAt)) + '</small></th><td>' + escapeHtml(run.scenario.method) +
+      ' · ' + escapeHtml(this.modelLabel(run.scenario.model)) + '</td><td class="num">' + numeric(run.metrics.p95Ms) +
+      '</td><td class="num">' + numeric(run.metrics.requestsPerSecond) + '</td><td class="num">' +
+      numeric(run.metrics.failedRate * 100) + '</td><td>' + this.sloPill(run) + '</td><td><button type="button" class="link" data-inspect-run="' +
+      escapeHtml(run.id) + '" aria-controls="run-detail-' + index + '" aria-expanded="' + (index === 0) + '">' +
+      this.text("inspect") + '</button></td></tr>').join('');
+    const table = '<div class="card flush"><div class="table-wrap"><table><caption class="visually-hidden">' +
+      this.text("historyTitle") + '</caption><thead><tr><th scope="col">' + this.text("colScenario") + '</th><th scope="col">' +
+      this.text("colWorkload") + '</th><th scope="col" class="num">P95 (ms)</th><th scope="col" class="num">req/s</th>' +
+      '<th scope="col" class="num">' + this.text("colErrors") + '</th><th scope="col">SLO</th><th scope="col"><span class="visually-hidden">' +
+      this.text("inspect") + '</span></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+    const details = items.map((run, index) => this.runDetail(run, index)).join('');
+    return head + table + details + '<div class="foot"><p class="note">' + this.text("privacyLocal") + '</p>' +
+      this.button("clearHistory", "danger") + '</div>';
+  }
+
+  runDetail(run: RunResult, index: number): string {
+    const measurements: readonly [string, string][] = [
+      ["P50", numeric(run.metrics.p50Ms) + " ms"], ["P95", numeric(run.metrics.p95Ms) + " ms"],
+      ["P99", numeric(run.metrics.p99Ms) + " ms"], [this.t("chartAverage"), numeric(run.metrics.avgMs) + " ms"],
+      [this.t("kpiThroughput"), numeric(run.metrics.requestsPerSecond) + " req/s"],
+      [this.t("kpiRequests"), count(run.metrics.requests, this.locale)],
+      ...(run.metrics.totalRequests !== undefined ? [[this.t("totalRequests"), count(run.metrics.totalRequests, this.locale)] as [string, string]] : []),
+      [this.t("kpiErrors"), numeric(run.metrics.failedRate * 100) + " %"],
+      [this.t("droppedIterations"), count(run.metrics.droppedIterations, this.locale)],
     ];
-    const distribution = run.metrics.statusDistribution;
-    const statuses = distribution ? '<div class="run-status-counts"><h4>' + t('httpStatusCounts') +
-      '</h4><dl>' + Object.entries(distribution).map(([label, value]) =>
-        '<div><dt>' + escapeHtml(label) + '</dt><dd>' + count(value) + '</dd></div>').join('') +
-      '</dl></div>' : '';
-    const violations = run.sloAssessment?.violations ?? [];
-    const observations = [...violations, ...run.warnings];
-    const findings = '<div class="run-findings"><h4>' + t('recordedFindings') + '</h4>' +
-      (observations.length ? '<ul>' + observations.map(value => '<li>' + escapeHtml(value) +
-      '</li>').join('') + '</ul>' : '<p>' + t('noRecordedFindings') + '</p>') + '</div>';
-    return '<section class="panel run-detail" id="run-detail-' + index +
-      '" role="region" aria-labelledby="run-detail-heading-' + index + '"' +
-      (index > 0 ? ' hidden' : '') + '><div class="panel-heading"><div><span class="eyebrow">' +
-      t('runInspector') + '</span><h3 id="run-detail-heading-' + index +
-      '" tabindex="-1">' + escapeHtml(run.scenario.name) + '</h3><p>' +
-      escapeHtml(dateLabel(run.startedAt, locale)) + ' · ' +
-      escapeHtml(run.scenario.method) + ' · ' + escapeHtml(run.scenario.model) +
-      '</p></div><span class="status status-' + safeStatus + '">' +
-      t('status_' + safeStatus) + '</span></div>' +
-      '<dl class="run-metrics">' + measurements.map(([key, value]) =>
-        '<div><dt>' + t(key) + '</dt><dd>' + escapeHtml(value) + '</dd></div>').join('') +
-      '</dl><div class="run-context"><span>' + t('scenarioFingerprint') +
-      '</span><code>' + escapeHtml(run.scenarioHash ?? fingerprintScenario(run.scenario)) +
-      '</code></div>' +
-      (run.metrics.totalRequests !== undefined ?
-        '<p class="phase-description">' + t('recordedMeasurementScope') + ': ' +
-        (run.scenario.warmupSeconds ?? 0) + 's / ' +
-        (run.scenario.durationSeconds - (run.scenario.warmupSeconds ?? 0) -
-          (run.scenario.cooldownSeconds ?? 0)) + 's / ' +
-        (run.scenario.cooldownSeconds ?? 0) + 's</p>' : '') + statuses + findings +
-      '<p class="run-disclaimer">' + t('runInspectorCaution') + '</p></section>';
-  }).join('');
+    const observations = runFindings(run);
+    const statuses = this.charts.statuses(run);
+    const phased = run.scenario.warmupSeconds || run.scenario.cooldownSeconds;
+    return '<section class="card run-detail" id="run-detail-' + index + '" aria-labelledby="run-detail-heading-' + index + '"' +
+      (index > 0 ? ' hidden' : '') + '><div class="card-head"><div><span class="eyebrow">' + this.text("inspectorEyebrow") +
+      '</span><h3 id="run-detail-heading-' + index + '" tabindex="-1">' + escapeHtml(run.scenario.name) + '</h3><p>' +
+      escapeHtml(this.date(run.startedAt)) + ' · ' + escapeHtml(run.scenario.method) + ' · ' +
+      escapeHtml(this.modelLabel(run.scenario.model)) + '</p></div>' + this.sloPill(run) + '</div>' +
+      '<dl class="facts metrics">' + measurements.map(([label, value]) => '<div><dt>' + escapeHtml(label) + '</dt><dd>' +
+        escapeHtml(value) + '</dd></div>').join('') + '</dl>' +
+      (phased ? '<p class="note">' + this.text("phasesRecorded", run.scenario.warmupSeconds ?? 0,
+        run.scenario.durationSeconds - (run.scenario.warmupSeconds ?? 0) - (run.scenario.cooldownSeconds ?? 0),
+        run.scenario.cooldownSeconds ?? 0) + '</p>' : '') +
+      (statuses ? '<h4>' + this.text("chartStatusTitle") + '</h4>' + statuses : '') +
+      '<h4>' + this.text("findingsTitle") + '</h4>' + (observations.length ? '<ul class="findings">' +
+        observations.map(item => '<li>' + icon("alert") + '<span>' + escapeHtml(item) + '</span></li>').join('') + '</ul>' :
+        '<p class="note">' + this.text("findingsNone") + '</p>') +
+      '<p class="fingerprint"><span>' + this.text("fingerprint") + '</span><code>' +
+      escapeHtml(run.scenarioHash ?? fingerprintScenario(run.scenario)) + '</code></p>' +
+      '<p class="note">' + this.text("inspectorCaution") + '</p></section>';
+  }
 
+  diagnostics(): string {
+    const tool = (glyph: IconName, title: MessageKey, body: MessageKey, primary: ControlAction,
+      ...secondary: readonly ControlAction[]): string =>
+      '<article class="tile tool"><span class="chip" aria-hidden="true">' + icon(glyph) + '</span><h3>' + this.text(title) +
+      '</h3><p>' + this.text(body) + '</p><div class="tile-actions">' + this.button(primary) +
+      secondary.map(action => this.button(action, "quiet")).join('') + '</div>' + this.lockNote(primary) + '</article>';
+    return '<div class="section-head"><div><span class="eyebrow">' + this.text("diagnosticsEyebrow") + '</span><h2>' +
+      this.text("diagnosticsTitle") + '</h2><p>' + this.text("diagnosticsIntro") + '</p></div></div>' +
+      '<div class="tiles three">' +
+      tool("route", "raceTitle", "raceBody", "goRace", "navigateRace", "exportSarif") +
+      tool("cpu", "profileTitle", "profileBody", "captureGoProfile", "clearProfiles") +
+      tool("layers", "correlateTitle", "correlateBody", "correlateGo") +
+      tool("bolt", "benchTitle", "benchBody", "goBench") +
+      tool("cpu", "runtimeTitle", "runtimeBody", "runtimeProbe") + '</div>' +
+      '<p class="note">' + this.text("diagnosticsCaution") + '</p>';
+  }
 
-  const scenarios = ([
-    ['runSmoke', 'smokeTitle', 'smoke', 'scenarioClosed'],
-    ['runStress', 'stressTitle', 'stress', 'scenarioClosed'],
-    ['runArrival', 'arrivalTitle', 'arrival', 'scenarioOpen'],
-    ['runRamp', 'rampTitle', 'ramp', 'scenarioRamp'],
-  ] as const).map(([action, title, detail, tag], i) =>
-    '<article class="preset"><div class="preset-index"><span>0' + (i + 1) +
-    '</span><span>' + t(tag) + '</span></div><div class="preset-profile preset-profile-' +
-    action.slice(3).toLowerCase() + '" aria-hidden="true">' +
-    '<span></span><span></span><span></span><span></span><span></span><span></span>' +
-    '</div><h3>' + t(title) + '</h3><p>' + t(detail) +
-    '</p><div class="preset-action">' +
-    button(action, 'execute', 'primary', busy) +
-    '<button type="button" class="preset-select" data-preset="' +
-    action.slice(3).toLowerCase() + '"' + (busy ? ' disabled' : '') +
-    '>' + t('presetCustomize') + '<span aria-hidden="true"> →</span></button>' +
-    '</div></article>').join('');
+  help(): string {
+    const { state } = this;
+    const k6 = state.facts.k6;
+    const tool = (name: string, status: string, tone: string, detail?: string): string =>
+      '<li class="check"><span class="dot tone-' + tone + '" aria-hidden="true"></span><div><strong>' + escapeHtml(name) +
+      '</strong><span>' + escapeHtml(status) + (detail ? ' · <code>' + escapeHtml(detail) + '</code>' : '') + '</span></div></li>';
+    const checks = '<ul class="checks">' +
+      tool("k6", this.t(k6 === "available" ? "toolAvailable" : k6 === "missing" ? "toolMissing" : "toolUnknown"),
+        k6 === "available" ? "good" : k6 === "missing" ? "critical" : "neutral", state.toolchain?.k6) +
+      tool("Go", this.t(state.toolchain?.go ? "toolAvailable" : "toolOptional"), state.toolchain?.go ? "good" : "neutral",
+        state.toolchain?.go) +
+      tool(this.t("target"), this.t(state.facts.targetValid ? "targetAllowed" : "targetBlocked"),
+        state.facts.targetValid ? "good" : "critical", redactTargetForDisplay(state.target)) +
+      tool(this.t("workspaceTrust"), this.t(state.facts.trusted ? "trustGranted" : "trustMissing"),
+        state.facts.trusted ? "good" : "warning") + '</ul>';
+    const shortcuts: readonly [string, MessageKey][] = [
+      ["← →", "shortcutTabs"], ["Home / End", "shortcutEnds"], ["Esc", "shortcutEscape"],
+      ["Ctrl/Cmd+Shift+P → Saturivo", "shortcutPalette"],
+    ];
+    return '<div class="section-head"><div><span class="eyebrow">' + this.text("helpEyebrow") + '</span><h2>' +
+      this.text("helpTitle") + '</h2><p>' + this.text("helpIntro") + '</p></div></div><div class="grid two">' +
+      '<section class="card"><div class="card-head"><div><h3>' + this.text("setupTitle") + '</h3><p>' +
+      this.text("setupIntro") + '</p></div></div>' + checks + '<div class="actions">' + this.button("checkSetup") +
+      '<a class="btn btn-quiet" href="https://grafana.com/docs/k6/latest/set-up/install-k6/">' + icon("external") +
+      '<span>' + this.text("installK6") + '</span></a></div></section>' +
+      '<section class="card"><div class="card-head"><div><h3>' + this.text("learnTitle") + '</h3><p>' + this.text("learnIntro") +
+      '</p></div></div><div class="actions">' + this.button("openWalkthrough", "secondary") + this.button("openSettings", "quiet") +
+      this.button("showLog", "quiet") + '</div><h4>' + this.text("shortcutsTitle") + '</h4><dl class="facts">' +
+      shortcuts.map(([keys, label]) => '<div><dt><kbd>' + escapeHtml(keys) + '</kbd></dt><dd>' + this.text(label) +
+        '</dd></div>').join('') + '</dl></section></div>' +
+      '<section class="card"><h3>' + icon("shield") + ' ' + this.text("safetyTitle") + '</h3><ul class="bullets">' +
+      (["safetyNoTraffic", "safetyLoopback", "safetyConsent", "safetyLimits", "safetySecrets", "safetyLocal"] as const)
+        .map(key => '<li>' + this.text(key) + '</li>').join('') + '</ul></section>';
+  }
 
-  const editField = (name: string, label: string, value: number, min: number, max: number): string =>
-    '<label class="editor-field"><span>' + t(label) + '</span><input type="number" inputmode="numeric" name="' +
-    name + '" required min="' + min + '" max="' + max + '" step="1" value="' + value + '"></label>';
-  const customEditor = '<article class="panel custom-editor"><div class="panel-heading"><div><h3>' +
-    t('customScenarioTitle') + '</h3><p>' + t('customScenarioDescription') +
-    '</p></div><span class="small-badge">v2</span></div>' +
-    '<div class="scenario-workspace"><form id="custom-scenario" class="custom-form"><div class="editor-fields">' +
-    '<label class="editor-field editor-wide"><span>' + t('customName') +
-    '</span><input type="text" name="name" maxlength="80" required value="Custom local load"></label>' +
-    '<label class="editor-field"><span>' + t('model') +
-    '</span><select name="model"><option value="constant-vus">' + t('scenarioClosed') +
-    '</option><option value="constant-arrival-rate">' + t('scenarioOpen') +
-    '</option><option value="ramping-vus">' + t('scenarioRamp') + '</option></select></label>' +
-    '<label class="editor-field"><span>' + t('customMethod') +
-    '</span><select name="method"><option>GET</option><option>HEAD</option></select></label>' +
-    editField('durationSeconds', 'duration', state.durationSeconds ?? 10, LIMITS.duration.min, LIMITS.duration.max) +
-    editField('warmupSeconds', 'warmupSeconds', 0, LIMITS.phases.min, LIMITS.phases.max) +
-    editField('cooldownSeconds', 'cooldownSeconds', 0, LIMITS.phases.min, LIMITS.phases.max) +
-    editField('virtualUsers', 'customVus', Math.min(5, state.maxVirtualUsers ?? LIMITS.virtualUsers.max), LIMITS.virtualUsers.min, state.maxVirtualUsers ?? LIMITS.virtualUsers.max) +
-    editField('arrivalRate', 'customArrival', 10, LIMITS.arrivalRate.min, LIMITS.arrivalRate.max) +
-    '<label class="editor-field editor-wide"><span>' + t('customRampStages') +
-    '</span><input type="text" name="stages" maxlength="160" required ' +
-    'value="5:2,5:0" aria-describedby="ramp-hint"><span id="ramp-hint">' +
-    t('customRampHelp') + '</span></label>' +
-    editField('maxRequests', 'maxRequests', state.maxRequests ?? LIMITS.maxRequests.default, LIMITS.maxRequests.min, state.maxRequests ?? LIMITS.maxRequests.default) +
-    editField('maxP95Ms', 'customP95', state.sloMaxP95Ms ?? 0, LIMITS.maxP95Ms.min, LIMITS.maxP95Ms.max) +
-    '</div><p class="fineprint">' + t('customTargetNote') + ' ' +
-    '<code>' + escapeHtml(redactTargetForDisplay(state.target)) + '</code></p>' +
-    '<div class="action-row"><button class="button button-primary" type="submit"' +
-    (busy ? ' disabled' : '') + '>' + t('customRun') + '</button>' +
-    button('configureTarget', 'configure', 'secondary', busy) +
-    '</div><p class="editor-disclaimer">' + t("editorDisclaimer") +
-    '</p></form><aside class="scenario-preview" aria-labelledby="preview-title">' +
-    '<div class="preview-eyebrow">' + t("previewEyebrow") + '</div>' +
-    '<h4 id="preview-title">' + t("previewTitle") + '</h4>' +
-    '<div class="preview-meta"><span>' + t("previewWorkload") +
-    '</span><strong id="preview-model">—</strong></div>' +
-    '<div class="preview-track-heading"><span>' + t("previewProfile") +
-    '</span><span id="preview-duration">—</span></div>' +
-    '<div id="preview-stage-chart" class="preview-stage-chart" role="img" aria-label="' +
-    t("previewProfileA11y") + '"></div>' +
-    '<div id="preview-phase-track" class="preview-phase-track" role="img" aria-label="' +
-    t("phasePreviewA11y") + '">' +
-    '<span data-phase="warmup"></span><span data-phase="measurement"></span>' +
-    '<span data-phase="cooldown"></span></div>' +
-    '<p class="phase-description" id="preview-phase-summary"></p>' +
-    '<div class="preview-grid"><div><span>' + t("previewConcurrency") +
-    '</span><strong id="preview-vus">—</strong></div><div><span>' + t("previewBudget") +
-    '</span><strong id="preview-budget">—</strong></div></div>' +
-    '<div class="preview-callout" id="preview-warning" role="status" aria-live="polite">' +
-    t("previewReady") + '</div><div class="preview-safety"><span aria-hidden="true">◇</span>' +
-    t("previewSafety") + '</div></aside></div></article>';
+  regions(): Regions {
+    return {
+      header: this.header(), status: this.status(), next: this.next(), overview: this.overview(),
+      load: this.load(), history: this.history(), diagnostics: this.diagnostics(), help: this.help(),
+    };
+  }
+}
 
-  const overview = '<section role="tabpanel" id="view-overview" tabindex="0" data-view="overview" aria-labelledby="tab-overview">' +
-    '<div class="hero"><div><span class="eyebrow green">' + t('workspaceHeading') +
-    '</span><h2>' + t('heroTitle') + '</h2><p>' + t('heroDescription') +
-    '</p><div class="action-row">' + button('runSmoke', 'quickStart', 'primary', busy) +
-    button('configureTarget', 'configure', 'secondary', busy) +
-    button('checkSetup', 'preflightAction', 'secondary', busy) +
-    '</div></div><div class="endpoint"><span class="eyebrow">' + t('target') +
-    '</span><code>' + escapeHtml(redactTargetForDisplay(state.target)) + '</code><span class="endpoint-hint">' +
-    t(state.allowRemoteTargets ? 'remoteAllowed' : 'loopbackDefault') +
-    '</span><span class="host-hint" role="note">' +
-    (state.remoteName ?
-      t('remoteHostHint') + ' (' + escapeHtml(state.remoteName.slice(0, 80)) + ')' :
-      t('localHostHint')) + '</span></div></div>' + (hasEvidence ? '' : guidance) +
-    '<div class="section-title"><div><span class="eyebrow">' + t('observability') +
-    '</span><h2>' + t('last') + '</h2></div><span class="subtle">' +
-    (state.latest ? escapeHtml(dateLabel(state.latest.startedAt, locale)) : t('noRunYet')) +
-    '</span></div><div class="metrics">' + cards + '</div>' +
-    '<div class="columns"><article class="panel chart-panel"><div class="panel-heading"><div><h3>' +
-    t('latencyTrend') + '</h3><p>' + t('chartDescription') +
-    '</p></div><span class="small-badge">' + t('recentObservations') + '</span></div>' +
-    trend(state.history, t, locale) +
-    '</article><article class="panel summary"><h3>' + t('runSummary') +
-    '</h3><div class="line"><span>' + t('slo') + '</span><strong>' +
-    t('status_' + (state.latest?.sloAssessment?.status ?? 'not-configured')) +
-    '</strong></div><div class="line"><span>' + t('model') + '</span><strong>' +
-    (state.latest ? escapeHtml(state.latest.scenario.model) : '—') +
-    '</strong></div><div class="line"><span>' + t('p99') + '</span><strong>' +
-    (metric ? numeric(metric.p99Ms) + ' ms' : '—') +
-    '</strong></div><div class="line"><span>' + t('dropped') + '</span><strong>' +
-    count(metric?.droppedIterations) + '</strong></div><div class="bottom-action">' +
-    button('compare', 'compare', 'secondary', busy || state.history.length < 2) +
-    '</div></article></div>' + comparator + (hasEvidence ? guidance : '') + '</section>';
+/** Every region of the page, rendered and escaped on the host. */
+export function dashboardRegions(state: DashboardState): Regions {
+  return new View(state).regions();
+}
 
-  const load = '<section role="tabpanel" id="view-load" tabindex="0" data-view="load" aria-labelledby="tab-load" hidden>' +
-    '<div class="section-title"><div><span class="eyebrow">' + t('workloads') +
-    '</span><h2>' + t('loadTitle') + '</h2><p>' + t('loadIntro') +
-    '</p></div></div><div class="presets">' + scenarios +
-    '</div>' + customEditor +
-    '<article class="panel protocol"><div class="panel-heading"><div><h3>' +
-    t('websocketTitle') + '</h3><p>' + t('websocketDescription') +
-    '</p></div><span class="small-badge">WebSocket</span></div><div class="action-row">' +
-    button('websocketProbe', 'websocketRun', 'secondary', busy) +
-    '</div></article>' +
-    '<div class="columns"><article class="panel"><h3>' + t('executionLimits') +
-    '</h3><div class="line"><span>' + t('duration') + '</span><strong>' +
-    (state.durationSeconds ?? 10) + ' s</strong></div>' +
-    '<div class="line"><span>' + t('maxVus') + '</span><strong>' +
-    (state.maxVirtualUsers ?? 100) + '</strong></div>' +
-    '<div class="line"><span>' + t('maxRequests') + '</span><strong>' +
-    count(state.maxRequests ?? 10000) + '</strong></div>' +
-    '<div class="line"><span>' + t('slo') + '</span><strong>' +
-    (state.sloMaxP95Ms ? state.sloMaxP95Ms + ' ms' : t('disabled')) +
-    '</strong></div><div class="action-row spaced">' +
-    button('configureTarget', 'configure', 'secondary', busy) +
-    button('configureSlo', 'configureSlo', 'secondary', busy) +
-    button('checkSetup', 'preflightAction', 'secondary', busy) +
-    '</div></article><article class="panel pilot"><span class="eyebrow green">' +
-    t('experimental') + '</span><h3>' + t('capacityPilot') +
-    '</h3><p>' + t('capacityDescription') + '</p>' +
-    button('capacityPilot', 'capacityPilot', 'primary', busy) +
-    '<p class="fineprint">' + t('capacityCaution') + '</p></article></div></section>';
+/** JSON embedded in the page script; `<` is escaped so no value can close the script element. */
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
 
-  const history = '<section role="tabpanel" id="view-history" tabindex="0" data-view="history" aria-labelledby="tab-history" hidden>' +
-    '<div class="section-title aligned"><div><span class="eyebrow">' + t('evidence') +
-    '</span><h2>' + t('history') + '</h2><p>' + t('historyIntro') +
-    '</p></div><div class="action-row">' + button('importJson', 'importJson', 'secondary', busy) +
-    button('exportJson', 'exportJson', 'secondary', busy || !state.latest) +
-    button('export', 'export', 'secondary', busy || !state.latest) +
-    '</div></div><div class="panel table-panel">' + historyTable +
-    '</div>' + runDetails + '<div class="history-foot"><p>' + t('historyPrivacy') +
-    '</p><div class="action-row">' +
-    button('compare', 'compare', 'secondary', busy || state.history.length < 2) +
-    button('clearHistory', 'clearHistory', 'danger', busy || !state.history.length) +
-    '</div></div></section>';
+/** Copy the page script needs, already resolved to the user's language. */
+function clientCopy(view: View): string {
+  const { t } = view;
+  return scriptJson({
+    closed: t("modelClosed"), open: t("modelOpen"), ramp: t("modelRamp"), invalid: t("previewInvalid"),
+    ready: t("previewReady"), seconds: t("unitSeconds"), measured: t("phaseMeasurement"),
+    warmup: t("phaseWarmup"), cooldown: t("phaseCooldown"), writeMethods: WRITE_METHODS,
+    elapsed: t("liveElapsed"),
+  });
+}
 
-  const diagTool = (symbol: string, title: string, intro: string, action: string, btn: string,
-    secondaryAction?: string, secondaryLabel?: string,
-    tertiaryAction?: string, tertiaryLabel?: string): string =>
-    '<article class="panel diagnostic"><div class="diag-symbol" aria-hidden="true">' + symbol +
-    '</div><h3>' + t(title) + '</h3><p>' + t(intro) + '</p><div class="action-row">' +
-    button(action, btn, 'primary', busy) +
-    (secondaryAction && secondaryLabel ? button(secondaryAction, secondaryLabel, 'secondary', busy) : '') +
-    (tertiaryAction && tertiaryLabel ? button(tertiaryAction, tertiaryLabel, 'secondary', busy) : '') +
-    '</div></article>';
-  const diagnostics = '<section role="tabpanel" id="view-diagnostics" tabindex="0" data-view="diagnostics" aria-labelledby="tab-diagnostics" hidden>' +
-    '<div class="section-title"><div><span class="eyebrow">' + t('toolchain') +
-    '</span><h2>' + t('diagnosticsTitle') + '</h2><p>' + t('diagnosticsIntro') +
-    '</p></div></div><div class="diagnostics">' +
-    diagTool('{ }', 'race', 'raceHelp', 'goRace', 'runDetector', 'exportSarif',
-      'exportSarif', 'navigateRace', 'raceNavigateAction') +
-    diagTool('◈', 'profile', 'profileHelp', 'captureGoProfile', 'capture', 'clearProfiles', 'clearProfiles') +
-    diagTool('↔', 'correlateGo', 'correlateGoHelp', 'correlateGo', 'correlateGoRun') +
-    diagTool('↗', 'benchmark', 'benchHelp', 'goBench', 'runBench') +
-    diagTool('●', 'runtimeProbeTitle', 'runtimeProbeDescription', 'runtimeProbe', 'runtimeProbeRun') +
-    '</div><div class="panel safety"><h3>' + t('safetyTitle') +
-    '</h3><p>' + t('safety') + ' ' + t('help') + '</p></div></section>';
+/** Studio presets mirror the one-click tests exactly; both come from core/presets. */
+function clientPresets(state: DashboardState): string {
+  const limits = { durationSeconds: state.durationSeconds, maxVirtualUsers: state.maxVirtualUsers, sloMaxP95Ms: 0 };
+  return scriptJson(Object.fromEntries(PRESETS.map(preset => {
+    const scenario = presetScenario(preset, state.target, limits);
+    return [preset, {
+      model: scenario.model, durationSeconds: scenario.durationSeconds, virtualUsers: scenario.virtualUsers,
+      ...(scenario.arrivalRate !== undefined ? { arrivalRate: scenario.arrivalRate } : {}),
+      ...(scenario.stages ? { stages: scenario.stages.map(stage => stage.durationSeconds + ":" + stage.targetVus).join(",") } : {}),
+    }];
+  })));
+}
 
-  const css = [
-    ':root{color-scheme:light dark;--bg:var(--vscode-editor-background,#11151b);--fg:var(--vscode-foreground,#e8edf2);--muted:var(--vscode-descriptionForeground,#92a0aa);--border:var(--vscode-panel-border,#303741);--surface:var(--vscode-sideBar-background,#191f27);--accent:var(--vscode-charts-green,#38cbb8);--focus:var(--vscode-focusBorder,#38cbb8);font-family:var(--vscode-font-family,system-ui);font-size:13px}',
-    '*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);line-height:1.5}button{font:inherit}button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}[hidden]{display:none!important}',
-    '.shell{max-width:1500px;margin:0 auto;padding:0 42px 52px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:24px 0;border-bottom:1px solid var(--border)}.brand{display:flex;gap:14px;align-items:center}.logo{width:54px;height:54px;flex:0 0 54px;display:block}.logo svg{display:block;width:100%;height:100%}.eyebrow{color:var(--muted);font-size:10px;font-weight:750;letter-spacing:1.3px;text-transform:uppercase}.green{color:var(--accent)}h1{font-size:22px;letter-spacing:-.6px;margin:2px 0 0;line-height:1.15}.version{font-size:11px;font-weight:500;border:1px solid var(--border);border-radius:40px;padding:3px 8px;color:var(--muted);vertical-align:middle;letter-spacing:0}.state{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent)}.dot.active{background:#e9b765}',
-    '.tabs{display:flex;gap:6px;border-bottom:1px solid var(--border);overflow:auto;margin-bottom:24px}.tabs button{padding:18px 23px;color:var(--muted);background:none;border:0;position:relative;white-space:nowrap;font-weight:650;cursor:pointer}.tabs button[aria-selected=true]{color:var(--fg)}.tabs button[aria-selected=true]:after{content:"";position:absolute;bottom:0;left:17px;right:17px;height:2px;background:var(--accent)}.tabs button:hover{color:var(--fg)}',
-    '.host-hint{font-size:11px;line-height:1.5;color:var(--fg);background:color-mix(in srgb,var(--accent) 5%,var(--surface));border-left:2px solid var(--accent);padding:9px 11px;overflow-wrap:anywhere}.host-hint:focus-visible{outline:2px solid var(--focus)}',
-    '.notice{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:7px;padding:11px 14px;color:var(--muted);font-size:12px;margin-bottom:24px}.notice[aria-busy=true]{border-left-color:#e9b765}.notice strong{color:var(--fg)}',
-    '.hero{display:grid;grid-template-columns:1.4fr 1fr;gap:28px;align-items:center;background:linear-gradient(108deg,rgba(56,203,184,.10),transparent 68%),var(--surface);border:1px solid rgba(56,203,184,.25);border-radius:14px;padding:34px}.hero h2{font-size:34px;letter-spacing:-1px;line-height:1.14;margin:12px 0}.hero p{color:var(--muted);font-size:14px;max-width:580px;margin:0 0 22px}.endpoint{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:23px;display:flex;flex-direction:column;gap:12px;min-width:0}.endpoint code{font:13px var(--vscode-editor-font-family,monospace);word-break:break-all}.endpoint-hint{color:var(--muted);font-size:11px}.action-row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}.button{border:1px solid var(--border);border-radius:7px;min-height:35px;white-space:nowrap;padding:8px 14px;cursor:pointer;font-weight:650}.button:disabled{opacity:.42;cursor:not-allowed}.button-primary{background:var(--vscode-button-background,#147c72);color:var(--vscode-button-foreground,#ffffff);border-color:transparent}.button-primary:hover:not(:disabled){background:var(--vscode-button-hoverBackground,#0f685e)}.button-secondary{background:var(--bg);color:var(--fg)}.button-secondary:hover:not(:disabled){border-color:var(--accent)}.button-danger{background:transparent;color:var(--vscode-errorForeground,#e68680);border-color:rgba(230,134,128,.3)}.button-danger:hover:not(:disabled){background:rgba(230,134,128,.10)}',
-    '.section-title{display:flex;justify-content:space-between;align-items:flex-end;gap:15px;margin:30px 0 17px}.section-title h2{font-size:21px;margin:3px 0;letter-spacing:-.4px}.section-title p{margin:3px 0;color:var(--muted);font-size:12px}.subtle{color:var(--muted);font-size:12px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.metric{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:20px}.metric-label{text-transform:uppercase;letter-spacing:1.15px;color:var(--muted);font-size:10px;font-weight:730}.metric-value{display:block;font-size:29px;letter-spacing:-.8px;font-variant-numeric:tabular-nums;margin:10px 0 6px}.metric-detail{color:var(--muted);font-size:11px}',
-    '.columns{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(285px,1fr);gap:14px;margin-top:14px}.panel{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:22px;min-width:0}.panel h3{font-size:15px;margin:0 0 15px}.panel p{color:var(--muted);font-size:12px}.panel-heading{display:flex;justify-content:space-between;gap:12px}.panel-heading h3{margin:0}.panel-heading p{margin:5px 0}.small-badge{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:20px;padding:4px 9px;white-space:nowrap;align-self:flex-start}.plot{display:block;width:100%;max-height:195px}.gridline{fill:none;stroke:var(--border);stroke-width:1}.series{fill:none;stroke:var(--accent);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}.point{fill:var(--surface);stroke:var(--accent);stroke-width:3}.axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}.empty{padding:46px 12px;color:var(--muted);text-align:center}.line{display:flex;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}.line strong{color:var(--fg);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}.bottom-action{margin-top:19px}',
-    '.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.preset{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:20px;display:flex;flex-direction:column;min-height:246px}.preset-index{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)}.preset-index span:first-child{color:var(--accent);font-weight:800}.preset h3{font-size:18px;margin:25px 0 7px}.preset p{font-size:12px;color:var(--muted);margin:0}.preset-action{margin-top:auto;padding-top:20px}.preset-action .button{width:100%}.spaced{margin-top:21px}.pilot{border-color:rgba(56,203,184,.25)}.fineprint{font-size:11px!important;margin-top:18px!important}',
-    '.comparison-panel{margin-top:14px}.comparison-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}.comparison-grid div{display:flex;flex-direction:column;gap:6px}.comparison-grid span{font-size:11px;color:var(--muted)}.comparison-grid strong{font-size:18px;font-variant-numeric:tabular-nums}.chart-data{margin-top:12px;color:var(--muted);font-size:12px}.chart-data summary{cursor:pointer}.chart-data table{min-width:320px}.protocol{margin-top:15px}.protocol .panel-heading{margin-bottom:14px}.custom-editor{margin-top:15px}.custom-editor .panel-heading{margin-bottom:18px}.custom-form{display:flex;flex-direction:column;gap:12px}.editor-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.editor-field{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:11px;font-weight:650}.editor-wide{grid-column:span 2}.editor-field input,.editor-field select{width:100%;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--fg);padding:9px 10px;min-height:37px;font:inherit;font-size:12px}.editor-field :is(input,select):focus-visible{outline:2px solid var(--focus);outline-offset:1px}.custom-form code{color:var(--fg);overflow-wrap:anywhere}.custom-form .fineprint{margin:1px 0!important}' ,
-    '.table-wrap{overflow-x:auto;width:100%}table{border-collapse:collapse;width:100%;min-width:670px}th{text-align:left;font-size:11px;color:var(--muted);padding:12px 15px;border-bottom:1px solid var(--border)}td{padding:16px 15px;border-bottom:1px solid var(--border);font-size:12px}tr:last-child td{border-bottom:0}td strong{display:block}td small{display:block;color:var(--muted);margin-top:3px}.num{text-align:right;font-variant-numeric:tabular-nums}.status{font-size:11px;border:1px solid var(--border);border-radius:20px;padding:4px 9px}.status-pass{color:var(--accent)}.status-fail{color:var(--vscode-errorForeground,#e68680)}.status-inconclusive{color:#e9b765}.history-foot{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:15px}.history-foot p{font-size:11px;color:var(--muted)}',
-    '.run-identity{padding:16px 15px;text-align:left;border-bottom:1px solid var(--border);font-size:12px}.run-identity strong{display:block}.run-identity small{display:block;color:var(--muted);font-weight:400;margin-top:3px}.run-inspect{white-space:nowrap}.run-detail{margin-top:15px;background:linear-gradient(125deg,color-mix(in srgb,var(--accent) 5%,var(--surface)),var(--surface))}.run-detail .panel-heading{align-items:flex-start;margin-bottom:18px}.run-detail .panel-heading h3{margin:5px 0 4px;font-size:19px}.run-detail .panel-heading h3:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.run-detail .panel-heading p{margin:0}.run-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin:0 0 18px}.run-metrics>div{display:flex;flex-direction:column;gap:5px;border:1px solid var(--border);border-radius:8px;background:var(--bg);padding:13px;min-width:0}.run-metrics dt,.run-status-counts dt{color:var(--muted);font-size:11px}.run-metrics dd{font-size:19px;font-weight:700;line-height:1.2;letter-spacing:-.2px;margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.run-context{display:flex;flex-direction:column;gap:7px;margin-bottom:17px}.run-context span{font-size:11px;color:var(--muted)}.run-context code{font-size:11px;font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;color:var(--fg)}.run-status-counts h4,.run-findings h4{font-size:12px;margin:10px 0}.run-status-counts dl{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 15px}.run-status-counts dl>div{display:flex;gap:7px;align-items:center;border:1px solid var(--border);padding:6px 10px;border-radius:6px}.run-status-counts dd{margin:0;font-variant-numeric:tabular-nums;font-weight:650}.run-findings p,.run-findings li{color:var(--muted);font-size:12px;overflow-wrap:anywhere}.run-findings ul{margin:8px 0;padding-left:18px}.run-disclaimer{border-top:1px solid var(--border);padding-top:12px;font-size:11px!important;margin-bottom:0}.run-detail [hidden]{display:none}@media(max-width:1100px){.run-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:500px){.run-metrics{grid-template-columns:1fr 1fr}}',
-    '.preview-phase-track{display:flex;width:100%;height:7px;gap:2px;margin-top:13px;background:var(--border);border-radius:5px;overflow:hidden}.preview-phase-track span{display:block;min-width:0;height:100%}.preview-phase-track [data-phase=warmup]{background:var(--vscode-charts-orange,#cb925e)}.preview-phase-track [data-phase=measurement]{background:var(--accent)}.preview-phase-track [data-phase=cooldown]{background:var(--vscode-charts-blue,#72a4f5)}.phase-description{font-size:11px!important;color:var(--muted);margin:7px 0 13px!important;overflow-wrap:anywhere}',
-    '.diagnostics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.diagnostic{display:flex;flex-direction:column;min-height:260px;align-items:flex-start}.diagnostic .action-row{margin-top:auto}.diagnostic p{font-size:12px}.diag-symbol{display:grid;place-items:center;width:41px;height:41px;border-radius:10px;background:rgba(56,203,184,.09);color:var(--accent);font-weight:800;font-size:19px;margin-bottom:17px}.safety{margin-top:15px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--border);color:var(--muted);font-size:11px;display:flex;justify-content:space-between;gap:15px}',
-    '.skip-link{position:fixed;top:-100px;left:10px;z-index:20;padding:10px 14px;background:var(--vscode-button-background,#147c72);color:var(--vscode-button-foreground,#fff);border:2px solid var(--focus);border-radius:7px;font-weight:700}.skip-link:focus-visible{top:10px}.run-detail:focus-within{border-color:var(--focus)}',
-    '.activity-track{height:3px;margin-top:11px;border-radius:4px;background:var(--border);overflow:hidden}.activity-track span{display:block;width:34%;height:100%;background:var(--accent);animation:saturivo-progress 1.6s ease-in-out infinite alternate}@keyframes saturivo-progress{from{transform:translateX(-90%)}to{transform:translateX(280%)}}@media(prefers-reduced-motion:reduce){.activity-track span{animation:none;width:100%}}.preset-profile{display:flex;align-items:flex-end;gap:5px;height:58px;padding:12px 9px 0;border-bottom:1px solid var(--border);margin-top:16px;overflow:hidden}.preset-profile span{flex:1;height:55%;background:color-mix(in srgb,var(--accent) 45%,var(--surface));border-radius:3px 3px 0 0}.preset-profile-stress span{height:82%}.preset-profile-arrival span{height:38%;background:color-mix(in srgb,var(--vscode-charts-blue,#699dc8) 75%,var(--surface))}.preset-profile-ramp span:nth-child(1){height:18%}.preset-profile-ramp span:nth-child(2){height:38%}.preset-profile-ramp span:nth-child(3){height:78%}.preset-profile-ramp span:nth-child(4){height:90%}.preset-profile-ramp span:nth-child(5){height:48%}.preset-profile-ramp span:nth-child(6){height:14%}.preset h3{margin-top:17px}.preset-action{display:flex;flex-direction:column;gap:9px}.preset-select{cursor:pointer;border:0;background:transparent;color:var(--vscode-textLink-foreground,var(--accent));min-height:32px;font:inherit;font-weight:650;text-align:center}.preset-select:hover{text-decoration:underline}.preset-select:disabled{opacity:.4;cursor:not-allowed}.preset-select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.workflow{margin-top:22px;padding:24px 27px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}.workflow-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:21px}.workflow-heading h2{font-size:18px;letter-spacing:-.4px;margin:4px 0}.workflow-heading p{font-size:12px;color:var(--muted);margin:4px 0}.workflow-progress{font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);padding:7px 11px;border-radius:30px;flex-shrink:0}.workflow-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;list-style:none;padding:0;margin:0}.workflow-step{min-width:0;padding:16px;border:1px solid var(--border);border-radius:10px;background:var(--bg);display:flex;align-items:flex-start;gap:13px}.workflow-step.complete{border-color:color-mix(in srgb,var(--accent) 48%,var(--border))}.step-index{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent);font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;flex-shrink:0}.step-content{min-width:0}.step-content h3{margin:1px 0 5px;font-size:13px}.step-content p{font-size:11px;color:var(--muted);margin:0 0 11px}.inline-action{appearance:none;border:0;padding:0;background:none;color:var(--vscode-textLink-foreground,var(--accent));font-weight:650;cursor:pointer;text-align:left;font-size:12px}.inline-action:hover{text-decoration:underline}.inline-action:focus-visible{outline:2px solid var(--focus);outline-offset:4px}.empty-state{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;min-height:310px;justify-content:center;padding:32px}.empty-symbol{width:62px;height:62px;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--accent) 40%,var(--border));border-radius:17px;background:color-mix(in srgb,var(--accent) 8%,var(--bg));color:var(--accent);font-size:30px}.empty-state h3{font-size:18px;margin:2px 0 0}.empty-state p{font-size:12px;color:var(--muted);max-width:350px;margin:0}.empty-caution{font-size:11px;color:var(--muted);max-width:410px}.scenario-workspace{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(230px,.85fr);gap:24px;align-items:start}.scenario-preview{position:sticky;top:15px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 6%,var(--bg)),var(--bg) 70%);border:1px solid var(--border);border-radius:11px;padding:20px;min-width:0}.preview-eyebrow{color:var(--accent);font-size:10px;font-weight:750;letter-spacing:1.2px;text-transform:uppercase}.scenario-preview h4{font-size:16px;letter-spacing:-.3px;margin:7px 0 21px}.preview-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;padding:0 0 16px;border-bottom:1px solid var(--border)}.preview-meta span,.preview-track-heading{color:var(--muted)}.preview-meta strong{color:var(--fg);text-align:right}.preview-track-heading{display:flex;justify-content:space-between;gap:10px;font-size:11px;margin:20px 0 10px}.preview-stage-chart{height:56px;display:flex;gap:3px;align-items:stretch;background:color-mix(in srgb,var(--accent) 5%,var(--bg));padding:7px;border:1px solid var(--border);border-radius:8px;overflow:hidden}.stage-segment{display:block;min-width:0;border-radius:4px;background:var(--accent);box-shadow:inset 0 -12px 14px rgba(0,0,0,.09)}.preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:17px 0}.preview-grid>div{display:flex;flex-direction:column;gap:5px;padding:11px;background:var(--surface);border:1px solid var(--border);border-radius:8px;min-width:0}.preview-grid span{font-size:10px;color:var(--muted)}.preview-grid strong{font-size:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.preview-callout{padding:12px;border-left:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--bg));font-size:11px;color:var(--fg);line-height:1.5}.preview-callout.preview-invalid{border-left-color:var(--vscode-errorForeground,#e58b84);color:var(--vscode-errorForeground,#e58b84)}.preview-safety{display:flex;gap:7px;align-items:flex-start;font-size:10px;color:var(--muted);margin-top:12px}.preview-safety span{color:var(--accent)}.editor-disclaimer{color:var(--muted);font-size:11px;margin:2px 0 0}.custom-editor .panel-heading{padding-bottom:14px;border-bottom:1px solid var(--border)}.button{transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease}.panel,.preset,.metric{box-shadow:0 3px 12px rgba(0,0,0,.025)}.preset:hover,.diagnostic:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}.metric:first-child{border-top:2px solid var(--accent)}.metric:nth-child(2){border-top:2px solid var(--vscode-charts-blue,#72a4f5)}.metric:nth-child(3){border-top:2px solid var(--vscode-charts-orange,#cb925e)}.metric:nth-child(4){border-top:2px solid var(--vscode-charts-purple,#ad86d8)}',
-    '@media(forced-colors:active){.panel,.metric,.preset,.workflow-step,.scenario-preview,.run-metrics>div,.button{border:1px solid CanvasText}.tabs button[aria-selected=true]{outline:2px solid Highlight;outline-offset:-2px}.tabs button[aria-selected=true]:after{background:Highlight}.preview-stage-chart .stage-segment,.activity-track span{background:Highlight;forced-color-adjust:auto}.status-pass,.status-fail,.status-inconclusive{color:CanvasText}.button:focus-visible,.preset-select:focus-visible,.inline-action:focus-visible{outline:3px solid Highlight;outline-offset:3px}}',
-    '@media(max-width:700px){.footer,.history-foot,.topbar,.panel-heading{flex-wrap:wrap}.run-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.comparison-grid{grid-template-columns:1fr}.plot{max-width:100%}}',
-    '@media(max-width:420px){.run-metrics,.preview-grid{grid-template-columns:1fr}.hero h2{font-size:26px}.shell{padding-left:12px;padding-right:12px}.workflow{padding:18px}.panel{padding:16px}}',
-    '@media(max-width:1100px){.metrics,.presets,.editor-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.columns,.hero{grid-template-columns:1fr}.diagnostics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:900px){.scenario-workspace{grid-template-columns:1fr}.scenario-preview{position:static}.workflow-steps{grid-template-columns:1fr}.workflow-heading{align-items:flex-start;flex-direction:column}}@media(max-width:700px){.shell{padding:0 18px 36px}.topbar{flex-wrap:wrap}.hero{padding:24px}.tabs button{padding:14px 12px}.diagnostics{grid-template-columns:1fr}.section-title,.history-foot{align-items:flex-start;flex-direction:column}}@media(max-width:420px){.metrics,.presets,.editor-fields{grid-template-columns:1fr}.editor-wide{grid-column:auto}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}',
-  ].join('');
-  const script = [
-    'const vscode=acquireVsCodeApi();',
-    'const LIMITS=' + JSON.stringify(LIMITS) + ';',
-    'const previewLabels=' + JSON.stringify({
-      closed: translate(locale,"scenarioClosed"), arrival: translate(locale,"scenarioOpen"),
-      ramp: translate(locale,"scenarioRamp"), invalid: translate(locale,"previewInvalid"),
-      ready: translate(locale,"previewReady"), seconds: translate(locale,"previewSeconds"),
-      users: translate(locale,"customVus"),
-      warmup: translate(locale,"warmupSeconds"),
-      cooldown: translate(locale,"cooldownSeconds"),
-      measured: translate(locale,"measurementWindow"),
-    }) + ';',
-    'const tabs=Array.from(document.querySelectorAll("[role=tab][data-tab]"));',
-    'function selectTab(name,focus){if(!tabs.some(t=>t.dataset.tab===name))name="overview";',
-    'for(const tab of tabs){const active=tab.dataset.tab===name;tab.setAttribute("aria-selected",String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus();}',
-    'for(const panel of document.querySelectorAll("[role=tabpanel][data-view]"))panel.hidden=panel.dataset.view!==name;',
-    'vscode.setState({...((vscode.getState()||{})),activeTab:name});}',
-    'const last=vscode.getState();selectTab(last&&typeof last.activeTab==="string"?last.activeTab:"overview",false);',
-    'const inspectControls=Array.from(document.querySelectorAll("button[data-inspect-run]"));',
-    'function inspectRun(id,focus){let selected=null;',
-    'for(const control of inspectControls){const active=control.dataset.inspectRun===id;',
-    'control.setAttribute("aria-expanded",String(active));',
-    'const panel=document.getElementById(control.getAttribute("aria-controls"));',
-    'if(panel)panel.hidden=!active;if(active)selected=panel;}',
-    'if(selected){vscode.setState({...((vscode.getState()||{})),selectedRunId:id});',
-    'if(focus){selected.scrollIntoView({block:"nearest"});',
-    'const heading=selected.querySelector("h3");if(heading)heading.focus({preventScroll:true});}}}',
-    'if(inspectControls.length){const stored=vscode.getState()||{};',
-    'const selected=inspectControls.find(button=>button.dataset.inspectRun===stored.selectedRunId);',
-    'inspectRun((selected||inspectControls[0]).dataset.inspectRun,false);}',
-    'const custom=document.getElementById("custom-scenario");',
-    'if(custom){const stored=vscode.getState();if(stored&&stored.custom){',
-    'for(const [key,value] of Object.entries(stored.custom)){const field=custom.elements.namedItem(key);',
-    'if((field instanceof HTMLInputElement||field instanceof HTMLSelectElement)&&typeof value==="string")field.value=value;}}',
-    'const arrival=custom.elements.namedItem("arrivalRate");',
-    'const stages=custom.elements.namedItem("stages");',
-    'function toggleModels(){const model=custom.elements.namedItem("model");',
-    'const open=model instanceof HTMLSelectElement&&model.value==="constant-arrival-rate";',
-    'const ramp=model instanceof HTMLSelectElement&&model.value==="ramping-vus";',
-    'if(arrival instanceof HTMLInputElement){arrival.disabled=!open;',
-    'const label=arrival.closest("label");if(label)label.hidden=!open;}',
-    'if(stages instanceof HTMLInputElement){stages.disabled=!ramp;',
-    'const label=stages.closest("label");if(label)label.hidden=!ramp;}}',
-    'function updatePreview(){',
-    'const field=name=>custom.elements.namedItem(name);const value=name=>{const el=field(name);return el&&"value"in el?el.value:"";};',
-    'const model=value("model"),vus=Number(value("virtualUsers")),seconds=Number(value("durationSeconds"));',
-    'const budget=Number(value("maxRequests"));',
-    'const warmup=Number(value("warmupSeconds")),cooldown=Number(value("cooldownSeconds"));',
-    'const measured=seconds-warmup-cooldown;',
-    'const chart=document.getElementById("preview-stage-chart");if(!chart)return;',
-    'const label=document.getElementById("preview-model"),length=document.getElementById("preview-duration");',
-    'const ceiling=document.getElementById("preview-vus"),requests=document.getElementById("preview-budget");',
-    'const warning=document.getElementById("preview-warning");',
-    'label.textContent=({ "constant-vus":previewLabels.closed, "constant-arrival-rate":previewLabels.arrival, "ramping-vus":previewLabels.ramp })[model]||model;',
-    'length.textContent=Number.isFinite(seconds)&&Number.isFinite(measured)?seconds+" "+previewLabels.seconds+" · "+measured+" "+previewLabels.measured:"—";',
-    'ceiling.textContent=Number.isFinite(vus)?String(vus):"—";',
-    'requests.textContent=Number.isFinite(budget)?budget.toLocaleString():"—";',
-    'const phaseTrack=document.getElementById("preview-phase-track");',
-    'const phaseSummary=document.getElementById("preview-phase-summary");',
-    'const phaseNames=["warmup","measurement","cooldown"];',
-    'const phaseValues=[warmup,measured,cooldown];',
-    'phaseSummary.textContent=phaseValues.map((count,i)=>count+"s "+previewLabels[i===0?"warmup":i===1?"measured":"cooldown"]).join(" · ");',
-    'phaseTrack.setAttribute("aria-label",phaseSummary.textContent);',
-    'for(let i=0;i<3;i++){const part=phaseTrack.querySelector("[data-phase="+phaseNames[i]+"]");',
-    'if(part){part.hidden=phaseValues[i]<=0;part.style.flexGrow=String(Math.max(0,phaseValues[i]));}}',
-    'chart.replaceChildren();let stages=[];let invalid=false;',
-    'if(model==="ramping-vus"){',
-    'const parts=value("stages").split(",").map(s=>s.trim());let total=0;',
-    'for(const part of parts){const match=/^([0-9]+):([0-9]+)$/.exec(part);',
-    'if(!match){invalid=true;break;}const duration=Number(match[1]),users=Number(match[2]);',
-    'if(!Number.isSafeInteger(duration)||duration<LIMITS.stageDuration.min||!Number.isSafeInteger(users)||users<0||users>vus){invalid=true;break;}',
-    'stages.push({duration,users});total+=duration;}',
-    'if(parts.length<LIMITS.stageCount.min||parts.length>LIMITS.stageCount.max||total!==seconds)invalid=true;',
-    '}else{stages=[{duration:seconds,users:vus}];}',
-    'if(!Number.isInteger(seconds)||seconds<LIMITS.duration.min||seconds>LIMITS.duration.max||!Number.isInteger(vus)||vus<LIMITS.virtualUsers.min||',
-    'vus>Number(field("virtualUsers").max)||!Number.isInteger(budget)||budget<LIMITS.maxRequests.min||',
-    'budget>Number(field("maxRequests").max)||!value("name").trim())invalid=true;',
-    'if(!Number.isInteger(warmup)||warmup<LIMITS.phases.min||warmup>LIMITS.phases.max||',
-    '!Number.isInteger(cooldown)||cooldown<LIMITS.phases.min||cooldown>LIMITS.phases.max||measured<LIMITS.phases.minMeasured)invalid=true;',
-    'if(model==="constant-arrival-rate"){const rate=Number(value("arrivalRate"));',
-    'if(!Number.isInteger(rate)||rate<LIMITS.arrivalRate.min||rate>LIMITS.arrivalRate.max)invalid=true;}',
-    'if(!invalid){for(const stage of stages){const segment=document.createElement("span");segment.className="stage-segment";',
-    'segment.style.flexGrow=String(stage.duration);segment.style.opacity=String(Math.max(.22,stage.users/Math.max(1,vus)));',
-    'segment.title=stage.duration+" "+previewLabels.seconds+" · "+stage.users+" VUs";',
-    'chart.appendChild(segment);}}',
-    'chart.setAttribute("aria-label",invalid?previewLabels.invalid:stages.map(s=>s.duration+"s "+s.users+" VUs").join(", "));',
-    'warning.textContent=invalid?previewLabels.invalid:previewLabels.ready;',
-    'warning.classList.toggle("preview-invalid",invalid);',
-    'const submit=custom.querySelector("button[type=submit]");if(submit)submit.disabled=invalid||' +
-      (busy ? 'true' : 'false') + ';',
-    '}',
-    'toggleModels();updatePreview();',
-    'function saveCustom(){vscode.setState({...((vscode.getState()||{})),custom:Object.fromEntries(new FormData(custom).entries())});}',
-    'custom.addEventListener("input",()=>{saveCustom();updatePreview();});',
-    'custom.addEventListener("change",()=>{toggleModels();saveCustom();updatePreview();});',
-    'const presets={smoke:{model:"constant-vus",duration:"10",vus:1},',
-    'stress:{model:"constant-vus",duration:"10",vus:20},',
-    'arrival:{model:"constant-arrival-rate",duration:"10",vus:20,rate:25},',
-    'ramp:{model:"ramping-vus",duration:"20",vus:10,stages:"5:2,10:10,5:0"}};',
-    'for(const action of document.querySelectorAll("button[data-preset]")){',
-    'action.addEventListener("click",()=>{const preset=presets[action.dataset.preset];if(!preset)return;',
-    'const set=(name,value)=>{const element=custom.elements.namedItem(name);if(element&&"value"in element)element.value=String(value);};',
-    'const max=Number(custom.elements.namedItem("virtualUsers").max);',
-    'const vus=Math.min(preset.vus,max);set("model",preset.model);set("durationSeconds",preset.duration);set("virtualUsers",vus);',
-    'if(preset.rate)set("arrivalRate",preset.rate);',
-    'if(preset.stages)set("stages","5:"+Math.min(2,max)+",10:"+vus+",5:0");',
-    'toggleModels();saveCustom();updatePreview();selectTab("load",false);',
-    'custom.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});',
-    'const name=custom.elements.namedItem("name");if(name)name.focus({preventScroll:true});',
-    '});}',
-    'custom.addEventListener("submit",event=>{event.preventDefault();',
-    'if(document.getElementById("preview-warning").classList.contains("preview-invalid"))return;',
-    'const payload=Object.fromEntries(new FormData(custom).entries());saveCustom();',
-    'vscode.postMessage({action:"runCustom",payload});});}',
-    'document.addEventListener("click",event=>{const elem=event.target;if(!(elem instanceof Element))return;',
-    'const inspector=elem.closest("button[data-inspect-run]");if(inspector){inspectRun(inspector.dataset.inspectRun,true);return;}',
-    'const nav=elem.closest("button[data-tab]");if(nav){selectTab(nav.dataset.tab,nav.getAttribute("role")!=="tab");return;}',
-    'const action=elem.closest("button[data-action]");if(action&&!action.disabled)vscode.postMessage({action:action.dataset.action});});',
-    'document.addEventListener("keydown",event=>{if(event.key!=="Escape")return;',
-    'const open=document.activeElement?.closest?.(".run-detail");if(!open)return;',
-    'const control=inspectControls.find(button=>button.getAttribute("aria-controls")===open.id);',
-    'if(control){event.preventDefault();control.focus();}});',
-    'document.querySelector(".tabs").addEventListener("keydown",event=>{',
-    'if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();',
-    'let index=tabs.findIndex(tab=>tab.getAttribute("aria-selected")==="true");',
-    'if(event.key==="Home")index=0;else if(event.key==="End")index=tabs.length-1;',
-    'else index=(index+(event.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;',
-    'selectTab(tabs[index].dataset.tab,true);});',
-    'function focusIdentity(element){if(!(element instanceof HTMLElement))return null;',
-    'if(element.matches("[role=tab][data-tab]"))return {kind:"tab",value:element.dataset.tab};',
-    'if(custom&&custom.contains(element)&&element.name&&',
-    '(element instanceof HTMLInputElement||element instanceof HTMLSelectElement))',
-    'return {kind:"field",value:element.name};',
-    'if(element.matches("button[data-inspect-run]"))return {kind:"inspect",value:element.dataset.inspectRun};',
-    'if(element.matches("button[data-action]"))return {kind:"action",value:element.dataset.action};',
-    'return null;}',
-    'document.addEventListener("focusin",event=>{const marker=focusIdentity(event.target);',
-    'if(marker)vscode.setState({...((vscode.getState()||{})),focusAnchor:marker});});',
-    'const focusState=vscode.getState()?.focusAnchor;',
-    'if(focusState&&typeof focusState.value==="string"&&focusState.value.length<100){',
-    'let target=null;',
-    'if(focusState.kind==="tab")target=tabs.find(tab=>tab.dataset.tab===focusState.value);',
-    'else if(focusState.kind==="field"&&custom)target=Array.from(custom.elements).find(el=>el.name===focusState.value);',
-    'else if(focusState.kind==="inspect")target=inspectControls.find(el=>el.dataset.inspectRun===focusState.value);',
-    'else if(focusState.kind==="action")target=Array.from(document.querySelectorAll("button[data-action]")).find(el=>el.dataset.action===focusState.value);',
-    'if(target instanceof HTMLElement&&!target.hidden&&!target.disabled)',
-    'requestAnimationFrame(()=>{if(target.getClientRects().length)target.focus({preventScroll:true});});',
-    '}',
-  ].join('\n');
-
-  return [
-    '<!doctype html><html lang="' + (locale.toLowerCase().startsWith('es') ? 'es' : 'en') + '">',
-    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'nonce-' + nonce +
-      '\'; script-src \'nonce-' + nonce + '\';">',
-    '<title>Saturivo Control Center</title><style nonce="' + nonce + '">' + css + '</style></head><body>',
-    '<a class="skip-link" href="#main-workspace">' + t('skipToContent') + '</a>' +
-    '<main class="shell"><header class="topbar"><div class="brand"><div class="logo" aria-hidden="true">' + saturivoMark + '</div>',
-    '<div><div class="eyebrow">ARMOTUSITIO / PERFORMANCE ENGINEERING</div><h1>Saturivo <span class="version">' + saturivoVersion() + '</span></h1></div></div>',
-    '<div class="state"><span class="dot' + (busy ? ' active' : '') + '" aria-hidden="true"></span><span>' +
-      t(busy ? 'running' : 'idle') + '</span>' + (busy ? button('cancel', 'cancel', 'danger') : '') + '</div></header>',
-    '<nav class="tabs" role="tablist" aria-label="' + t('navigation') + '">' +
-      tab('overview', true) + tab('load', false) + tab('history', false) + tab('diagnostics', false) + '</nav>',
-    '<div class="notice" role="status" aria-live="polite" aria-busy="' + busy + '"><strong>' +
-      t(busy ? 'running' : 'idleShort') + '</strong> · ' +
-      escapeHtml(state.message || t(busy ? 'running' : 'readyMessage')) +
-      (busy ? '<div class="activity-track" role="progressbar" aria-label="' +
-        t("progressIndeterminate") + '"><span></span></div>' : '') + '</div>',
-    '<div id="main-workspace" tabindex="-1">', overview, load, history, diagnostics, '</div>',
-    '<footer class="footer"><span>' + t('localFirst') + '</span><span>' + t('footerDisclaimer') + '</span></footer></main>',
-    '<script nonce="' + nonce + '">' + script + '</script></body></html>',
-  ].join('');
+export function dashboard(state: DashboardState): string {
+  const view = new View(state);
+  const regions = view.regions();
+  const nonce = randomBytes(16).toString("hex");
+  const tabs = TABS.map((tab, index) => '<button type="button" role="tab" id="tab-' + tab.id + '" aria-controls="view-' +
+    tab.id + '" aria-selected="' + (index === 0) + '" tabindex="' + (index === 0 ? 0 : -1) + '" data-tab="' + tab.id + '">' +
+    icon(tab.icon) + '<span>' + view.text(tab.label) + '</span></button>').join('');
+  const panels = TABS.map((tab, index) => '<section role="tabpanel" id="view-' + tab.id + '" aria-labelledby="tab-' + tab.id +
+    '" tabindex="0" data-view="' + tab.id + '"' + (index ? ' hidden' : '') + '><div data-region="' + tab.id + '">' +
+    regions[tab.id] + '</div></section>').join('');
+  return '<!doctype html><html lang="' + LOCALE_TAGS[state.language] + '"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'nonce-' + nonce +
+    '\'; script-src \'nonce-' + nonce + '\';">' +
+    '<title>Saturivo Control Center</title><style nonce="' + nonce + '">' + CONTROL_CENTER_STYLE + '</style></head><body>' +
+    '<a class="skip-link" href="#workspace">' + view.text("skipToContent") + '</a><main class="shell">' +
+    '<header class="topbar" data-region="header">' + regions.header + '</header>' +
+    '<div class="status" data-region="status" role="status" aria-live="polite">' + regions.status + '</div>' +
+    '<section class="next-region" data-region="next" aria-label="' + view.text("nextEyebrow") + '">' + regions.next + '</section>' +
+    '<nav class="tabs" role="tablist" aria-label="' + view.text("navigation") + '">' + tabs + '</nav>' +
+    '<div id="workspace" tabindex="-1">' + panels + '</div>' +
+    '<footer class="footer"><span>' + view.text("footerLocal") + '</span><span>' + view.text("footerDisclaimer") +
+    '</span></footer></main><script nonce="' + nonce + '">const COPY=' + clientCopy(view) + ';const LIMITS=' +
+    JSON.stringify(LIMITS) + ';const PRESETS=' + clientPresets(state) + ';' + CONTROL_CENTER_CLIENT + '</script></body></html>';
 }
