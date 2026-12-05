@@ -1,6 +1,7 @@
 import { LIMITS } from "./limits";
 import type { Scenario } from "./types";
 import { validateScenario, type TargetPolicy } from "./validation";
+import { isHttpMethod, parseHeaderLines } from "./http-request";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -33,7 +34,13 @@ export function parseScenarioEditorInput(
   const name = typeof fields.name === "string" ? fields.name.trim() : "";
   if (!name || name.length > 80) throw new Error("Scenario name must be 1–80 characters");
   const method = fields.method;
-  if (method !== "GET" && method !== "HEAD") throw new Error("Only GET and HEAD are supported");
+  if (!isHttpMethod(method)) throw new Error("Unsupported HTTP method");
+  if (fields.headers !== undefined && (typeof fields.headers !== "string" || fields.headers.length > 4000)) {
+    throw new Error("Headers must be text of at most 4000 characters");
+  }
+  const headers = typeof fields.headers === "string" ? parseHeaderLines(fields.headers) : [];
+  if (fields.body !== undefined && typeof fields.body !== "string") throw new Error("The request body must be text");
+  const body = typeof fields.body === "string" && fields.body.length > 0 ? fields.body : undefined;
   const model = fields.model;
   if (model !== "constant-vus" && model !== "constant-arrival-rate" &&
       model !== "ramping-vus") {
@@ -71,6 +78,8 @@ export function parseScenarioEditorInput(
       ? { arrivalRate: integer(fields.arrivalRate, "Arrival rate", LIMITS.arrivalRate.min, LIMITS.arrivalRate.max) } : {}),
     ...(p95 > 0 ? { slo: { maxP95Ms: p95 } } : {}),
     ...(stages ? { stages } : {}),
+    ...(headers.length ? { headers } : {}),
+    ...(body !== undefined ? { body } : {}),
   };
   return validateScenario(scenario, policy);
 }

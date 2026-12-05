@@ -14,8 +14,8 @@ function metric(root: Record<string, unknown>, key: string): Record<string, unkn
 export function readK6Summary(raw: unknown, targetArrivalRate?: number,
   measurementSeconds?: number): Metrics {
   const phased = measurementSeconds !== undefined;
-  if (phased && (!Number.isFinite(measurementSeconds) || measurementSeconds! < 5 ||
-      measurementSeconds! > 120)) throw new Error("Invalid measured load window");
+  if (phased && (!Number.isFinite(measurementSeconds) || measurementSeconds < 5 ||
+      measurementSeconds > 120)) throw new Error("Invalid measured load window");
   const metrics = object(object(raw).metrics);
   const suffix = phased ? "{saturivo_phase:measurement}" : "";
   const durations = metric(metrics, "http_req_duration" + suffix);
@@ -66,7 +66,7 @@ export function readK6Summary(raw: unknown, targetArrivalRate?: number,
   return {
     requests: count,
     // k6 submetric .rate is computed over the whole run, including excluded phases.
-    requestsPerSecond: phased ? count / measurementSeconds! : finite(requests.rate),
+    requestsPerSecond: phased ? count / measurementSeconds : finite(requests.rate),
     ...(phased ? { totalRequests: finite(total.count) } : {}),
     failedRate: Math.min(1, finite(failures.rate)),
     avgMs: finite(durations.avg),
@@ -75,7 +75,7 @@ export function readK6Summary(raw: unknown, targetArrivalRate?: number,
     p99Ms: finite(durations["p(99)"]),
     droppedIterations: finite(dropped.count),
     ...(targetArrivalRate !== undefined ? {
-      targetArrivalRate, achievedArrivalRate: phased ? count / measurementSeconds! : finite(requests.rate),
+      targetArrivalRate, achievedArrivalRate: phased ? count / measurementSeconds : finite(requests.rate),
     } : {}),
     ...(hasStatuses ? {
       statusDistribution: {

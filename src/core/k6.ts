@@ -12,6 +12,31 @@ import { fingerprintScenario } from "./fingerprint";
 import { assessSlo } from "./slo";
 import { validateScenario, type TargetPolicy } from "./validation";
 import { pinnedTargetHosts } from "./network-safety";
+import { bodyDigest, resolveSecretReferences } from "./http-request";
+
+/** Header values and the body travel to k6 through these variables, never the script. */
+export const HEADER_ENV_PREFIX = "SATURIVO_HEADER_";
+export const BODY_ENV = "SATURIVO_BODY";
+
+/** Values k6 receives for one run, with every {{secret:NAME}} resolved. Fails closed. */
+export function requestEnvironment(
+  scenario: Scenario, secrets: ReadonlyMap<string, string> = new Map()
+): Readonly<Record<string, string>> {
+  const env: Record<string, string> = {};
+  (scenario.headers ?? []).forEach((header, index) => {
+    env[HEADER_ENV_PREFIX + index] = resolveSecretReferences(header.value, secrets);
+  });
+  if (scenario.body !== undefined) env[BODY_ENV] = resolveSecretReferences(scenario.body, secrets);
+  return env;
+}
+
+/** The scenario as stored: the body is replaced by its digest. */
+export function evidenceScenario(scenario: Scenario): Scenario {
+  if (scenario.body === undefined) return scenario;
+  const { body, ...rest } = scenario;
+  const digest = bodyDigest(body);
+  return { ...rest, bodySha256: digest.sha256, bodyBytes: digest.bytes };
+}
 
 export function renderK6Script(
   scenario: Scenario, output: string, verifiedHosts: Readonly<Record<string, string>> = {}
@@ -70,6 +95,10 @@ export function renderK6Script(
       '};',
     ] : []),
     "export const options = " + JSON.stringify(options) + ";",
+    // Only header names are written here; values come from the process environment.
+    "const headers = {};",
+    ...(scenario.headers ?? []).map((header, index) =>
+      "headers[" + JSON.stringify(header.name) + "] = __ENV." + HEADER_ENV_PREFIX + index + ";"),
     "export default function () {",
     "  if (exec.scenario.iterationInTest >= " + String(scenario.maxRequests ?? 10000) + ") { sleep(1); return; }",
     ...(phased ? [
@@ -78,8 +107,8 @@ export function renderK6Script(
         (scenario.durationSeconds - cooldown) + " ? \"cooldown\" : \"measurement\";",
     ] : []),
     "  const response = http.request(" + JSON.stringify(scenario.method) + ", " + JSON.stringify(scenario.target) +
-      (phased ? ', null, { redirects: 0, timeout: "10s", tags: { saturivo_phase: phase } });' :
-        ', null, { redirects: 0, timeout: "10s" });'),
+      ", " + (scenario.body !== undefined ? "__ENV." + BODY_ENV : "null") +
+      ", { redirects: 0, timeout: \"10s\", headers" + (phased ? ", tags: { saturivo_phase: phase } });" : " });"),
     '  const group = Math.floor(Number(response.status || 0) / 100);',
     '  if (group >= 1 && group <= 5) statuses[group].add(1); else statuses.other.add(1);',
     ...(phased ? [
@@ -119,9 +148,12 @@ export async function runK6(
   binary: string,
   workspaceStorage: string,
   signal: AbortSignal,
-  sourceRoot?: string
+  sourceRoot?: string,
+  secrets: ReadonlyMap<string, string> = new Map()
 ): Promise<RunResult> {
   const safeScenario = validateScenario(scenario, policy);
+  // Resolve before any process starts, so a missing secret sends no traffic.
+  const requestEnv = requestEnvironment(safeScenario, secrets);
   if (signal.aborted) throw new CancelledError();
   const verifiedHosts = await pinnedTargetHosts(safeScenario.target, signal);
   const gitSha = await optionalGitSha(sourceRoot, signal);
@@ -152,7 +184,7 @@ export async function runK6(
         PATH: process.env.PATH, Path: process.env.Path, HOME: process.env.HOME,
         USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP,
         TMP: process.env.TMP, TMPDIR: process.env.TMPDIR,
-        SystemRoot: process.env.SystemRoot, K6_NO_USAGE_REPORT: "true",
+        SystemRoot: process.env.SystemRoot, K6_NO_USAGE_REPORT: "true", ...requestEnv,
       },
     });
     if (processResult.exitCode !== 0) {
@@ -192,7 +224,7 @@ export async function runK6(
     ])).digest("hex");
     return {
       schemaVersion: 2, id, startedAt, endedAt: new Date().toISOString(),
-      engine: "k6", scenario: safeScenario, scenarioHash: fingerprintScenario(safeScenario), metrics,
+      engine: "k6", scenario: evidenceScenario(safeScenario), scenarioHash: fingerprintScenario(safeScenario), metrics,
       sloAssessment: assessSlo(metrics, safeScenario.slo, budgetReached),
       environment: { platform: process.platform, arch: process.arch,
         node: process.version, cpuCount: cpu.length,

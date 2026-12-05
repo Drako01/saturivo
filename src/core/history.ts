@@ -2,12 +2,13 @@ import { LIMITS } from "./limits";
 import { mkdir, readdir, rename, lstat, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { RunResult, Scenario, Metrics, SloDefinition } from "./types";
+import type { RunResult, Scenario, Metrics } from "./types";
 import { fingerprintScenario } from "./fingerprint";
 import { assessSlo } from "./slo";
 import { assertAllowedTarget } from "./validation";
 import { assertValidSlo } from "./slo";
 import { readBoundedRegularTextFile } from "./bounded-file";
+import { HTTP_METHODS, REQUEST_LIMITS, isWriteMethod, validateHeaders, type HttpMethod } from "./http-request";
 
 const MAX_REPORT_BYTES = 100_000;
 const ownedName = /^[0-9]{8,20}-[0-9a-f-]{8,80}\.json$/i;
@@ -29,15 +30,25 @@ export function isStoredRun(value: unknown): value is RunResult {
       value.engine !== "k6") return false;
   const s = value.scenario, m = value.metrics, e = value.environment;
   if (!object(s) || !shortString(s.id, 80) || !shortString(s.name, 80) ||
-      !shortString(s.target, 2048) || !["GET", "HEAD"].includes(String(s.method)) ||
+      !shortString(s.target, 2048) || !(HTTP_METHODS as readonly string[]).includes(String(s.method)) ||
       !["constant-vus", "constant-arrival-rate", "ramping-vus"].includes(String(s.model)) ||
       !Number.isInteger(s.durationSeconds) || (s.durationSeconds as number) < LIMITS.duration.min ||
       (s.durationSeconds as number) > LIMITS.duration.max ||
       !Number.isInteger(s.virtualUsers) || (s.virtualUsers as number) < LIMITS.virtualUsers.min ||
       (s.virtualUsers as number) > LIMITS.virtualUsers.max) return false;
-  try { assertAllowedTarget(s.target as string, { allowRemoteTargets: true, maxVirtualUsers: LIMITS.virtualUsers.max }); }
+  try { assertAllowedTarget(s.target, { allowRemoteTargets: true, maxVirtualUsers: LIMITS.virtualUsers.max }); }
   catch { return false; }
   if (s.workloadVersion !== undefined && s.workloadVersion !== 2) return false;
+  // Stored evidence never carries a body: only its digest, and only for write methods.
+  if (s.body !== undefined) return false;
+  if (s.headers !== undefined) {
+    try { validateHeaders(s.headers); } catch { return false; }
+  }
+  if (s.bodySha256 !== undefined || s.bodyBytes !== undefined) {
+    if (!isWriteMethod(s.method as HttpMethod) || typeof s.bodySha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(s.bodySha256) || !Number.isInteger(s.bodyBytes) ||
+        (s.bodyBytes as number) < 0 || (s.bodyBytes as number) > REQUEST_LIMITS.maxBodyBytes) return false;
+  }
   const warmup = (s.warmupSeconds as number | undefined) ?? 0;
   const cooldown = (s.cooldownSeconds as number | undefined) ?? 0;
   if (s.warmupSeconds !== undefined || s.cooldownSeconds !== undefined) {
@@ -50,7 +61,7 @@ export function isStoredRun(value: unknown): value is RunResult {
       (s.maxRequests as number) < LIMITS.maxRequests.min || (s.maxRequests as number) > LIMITS.maxRequests.max)) return false;
   if (s.slo !== undefined) {
     if (!object(s.slo)) return false;
-    try { assertValidSlo(s.slo as SloDefinition); } catch { return false; }
+    try { assertValidSlo(s.slo); } catch { return false; }
   }
   if (s.model !== "ramping-vus" && s.stages !== undefined) return false;
   if (s.model === "constant-arrival-rate" && (!Number.isInteger(s.arrivalRate) ||
@@ -97,7 +108,7 @@ export function isStoredRun(value: unknown): value is RunResult {
   if (e.totalMemoryBytes !== undefined && !finite(e.totalMemoryBytes)) return false;
   for (const key of ["loadHostFingerprint", "environmentHash"] as const) {
     if (e[key] !== undefined && (typeof e[key] !== "string" ||
-        !/^[a-f0-9]{64}$/.test(e[key] as string))) return false;
+        !/^[a-f0-9]{64}$/.test(e[key]))) return false;
   }
   if (e.gitSha !== undefined && (typeof e.gitSha !== "string" ||
       !/^[a-f0-9]{40,64}$/.test(e.gitSha))) return false;
@@ -110,7 +121,7 @@ export function isStoredRun(value: unknown): value is RunResult {
         !Array.isArray(assessment.violations) || assessment.violations.length > 30 ||
         !assessment.violations.every(v => typeof v === "string" && v.length <= 500)) return false;
     if (value.schemaVersion === 2) {
-      const expected = assessSlo(m as unknown as Metrics, s.slo as SloDefinition | undefined,
+      const expected = assessSlo(m as unknown as Metrics, s.slo,
         ((m.totalRequests ?? m.requests) as number) >= ((s.maxRequests as number | undefined) ?? LIMITS.maxRequests.default));
       if (assessment.status !== expected.status ||
           JSON.stringify(assessment.violations) !== JSON.stringify(expected.violations)) return false;

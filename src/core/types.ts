@@ -1,6 +1,7 @@
 export type LoadModel = "constant-vus" | "constant-arrival-rate" | "ramping-vus";
 export interface RampStage { readonly durationSeconds: number; readonly targetVus: number; }
-export type HttpMethod = "GET" | "HEAD";
+import type { HttpMethod, RequestHeader } from "./http-request";
+export type { HttpMethod, RequestHeader } from "./http-request";
 
 export interface SloDefinition {
   readonly maxP95Ms?: number;
@@ -31,6 +32,12 @@ export interface Scenario {
   /** Explicit workload v2 for staged/ramping profiles; omitted for legacy scenarios. */
   readonly workloadVersion?: 2;
   readonly stages?: readonly RampStage[];
+  /** Header values may hold {{secret:NAME}} references; resolved only for the k6 process. */
+  readonly headers?: readonly RequestHeader[];
+  /** Run-time only: stored evidence keeps the digest below, never the body. */
+  readonly body?: string;
+  readonly bodySha256?: string;
+  readonly bodyBytes?: number;
 }
 
 export interface Metrics {

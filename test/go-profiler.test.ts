@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdtemp, readFile, rm, mkdir, writeFile, truncate, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ test("profiler denies remote, credentials and arbitrary paths", () => {
   assert.equal(localPprofEndpoint("http://127.0.0.1:6060/", "cpu").search, "?seconds=5");
 });
 async function fixture(
-  responder: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => void,
+  responder: (req: IncomingMessage, res: ServerResponse) => void,
   callback: (base: string) => Promise<void>
 ): Promise<void> {
   const server: Server = createServer(responder);
