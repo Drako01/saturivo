@@ -1,4 +1,4 @@
-# Saturivo 0.2.0 — Security threat model (living document)
+# Saturivo — Security threat model (living document)
 
 **Scope:** public VS Code extension source, local Control Center, child-process execution, local-only profiling, evidence files and the protected publication pipeline. This is an engineering review, **not** external security certification.
 
@@ -8,7 +8,8 @@
 |---|---|---|
 | Webview → Extension Host | scenario form and action messages | action allowlist; parse and validate every field in extension; never trust target, privileges or limits supplied by the page |
 | Workspace → Go toolchain | project source, tests, benchmarks | Workspace Trust plus explicit user confirmation; tests may execute arbitrary local project code |
-| Extension → HTTP target | URL, DNS, redirects, configured workload | HTTP(S) GET/HEAD only, loopback default, opt-in remote settings, authorization modal, finite request/time/VU budgets |
+| Extension → HTTP target | URL, DNS, redirects, configured workload, headers and body | HTTP(S) only; write methods behind an application-scoped setting plus per-run confirmation; transport headers (Host, Content-Length, Connection…) refused; loopback default, opt-in remote settings, authorization modal, finite request/time/VU budgets |
+| Workspace / CLI → request secrets | `{{secret:NAME}}` references in headers and bodies | credentials in sensitive headers must be references; values from VS Code secret storage or `SATURIVO_SECRET_*`; passed through the k6 environment only; fail closed when missing; evidence keeps header names and body digest only |
 | Extension → profiler | runtime stack/heap/trace from process | only literal loopback IP and HTTP; no credentials/redirects; deadlines/size cap; explicit consent; local storage |
 | Extension → operating system | binary path and child process tree | no shell, bounded output, timeout, AbortSignal, terminate descendant tree on cancel where supported |
 | Evidence → Webview/export | JSON, names, paths, metrics, stack data | schema and size validation, HTML escaping and CSP, safe export defaults; user controls sharing |

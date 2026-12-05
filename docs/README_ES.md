@@ -1,139 +1,273 @@
-# Saturivo — Guía en español
-
 <p align="center">
-  <img src="../media/saturivo-icon.png" alt="Saturivo — Load & Concurrency Inspector" width="120">
+  <img src="../media/saturivo-icon.png" alt="Saturivo — Inspector de carga y concurrencia" width="144">
 </p>
 
-<p align="center"><strong>Encontrá los límites. Identificá los cuellos de botella.</strong></p>
-<p align="center">Diagnóstico de carga, concurrencia y rendimiento basado en evidencia, integrado en Visual Studio Code.</p>
+<h1 align="center">Saturivo</h1>
+<p align="center"><strong>Encontrá los límites. Corregí los cuellos de botella.</strong></p>
+<p align="center">
+  Pruebas de carga acotadas, evidencia de rendimiento y diagnóstico del runtime de Go para tus APIs, en VS Code y en CI.
+</p>
 
-[English README](../README.md) · [Arquitectura](../ARCHITECTURE.md) · [Estado real](../STATUS.md) · [Plan Enterprise AAAA](ENTERPRISE_AAAA_MASTER_PLAN.md)
-
-> **Versión estable publicada: 0.3.1.** La rama de upgrade propone **0.4.0 (NO PUBLICADA)**. Conserva el logo, la identidad visual y la disposición del Centro de Control. La verificación de instalación y las mejoras de evidencia requieren pasar CI, merge y publicación antes de distribuirse.
-
-## Verificar instalación sin ejecutar pruebas (candidato 0.4.0)
-
-Desde el Centro de Control, elegí **Verificar instalación** o ejecutá el comando **Saturivo: Verificar instalación local (sin carga)**. Se comprueban la disponibilidad y versión de k6, la presencia opcional de Go y la política del endpoint. Se abre un reporte en español; no se inicia tráfico ni se comprueba que el servidor esté vivo. Si falta k6, instalalo según la guía oficial y reiniciá VS Code cuando cambies PATH. Luego ejecutá Smoke manualmente sobre un servicio autorizado y descartable.
-
-Las métricas de HTTP incompletas dejan de aceptarse como evidencia válida; el historial conserva las ejecuciones sanas aunque existan archivos corruptos. Los informes y logs de WebSocket ocultan parámetros de consulta. No se altera el logo ni el diseño.
-
-## Centro de Control — 0.3.0
-
-Saturivo ahora abre el Centro de Control en una **pestaña del editor**, con espacio para métricas, escenarios, historial y diagnóstico. Las capturas provienen del **renderizador real de la interfaz** con datos sintéticos y deterministas: **no representan mediciones reales**.
-
-![Saturivo — resumen del Centro de Control](../media/screenshots/control-center-overview.png)
-
-<details>
-<summary>Ver escenarios, historial y diagnóstico Go</summary>
-
-![Escenarios de carga](../media/screenshots/control-center-load.png)
-
-![Historial de ejecuciones](../media/screenshots/control-center-history.png)
-
-![Diagnóstico de concurrencia Go](../media/screenshots/control-center-diagnostics.png)
-
-</details>
-
-### Una experiencia diseñada para desarrolladores
-
-El Centro de Control propone un recorrido claro: **configurar → medir → analizar**. El **Scenario Studio** incluye una previsualización dinámica de las etapas, presupuestos de carga visibles, validación antes de ejecutar y presets que se pueden personalizar **sin enviar tráfico**. Los resultados agregan tablas accesibles, comparaciones contextualizadas y estados vacíos con acciones útiles.
-
-La interfaz respeta los temas de VS Code, el teclado, los diseños adaptables y la preferencia de movimiento reducido. Seleccionar o editar un escenario nunca inicia una prueba automáticamente.
-
-## ¿Para qué sirve?
-
-Saturivo permite medir cómo responde una API bajo una carga controlada, guardar las condiciones de la prueba, comparar ejecuciones compatibles y observar señales de concurrencia en aplicaciones Go. Usa herramientas consolidadas, como **Grafana k6**, **go test -race** y **go tool pprof**, en lugar de inventar otro motor de carga.
-
-| Necesidad | Función |
-|---|---|
-| Medir una API local | Presets de carga y editor de escenarios HTTP v2 (GET/HEAD) con límites y consentimiento |
-| Entender la degradación | P50/P95/P99, solicitudes por segundo, fallos e iteraciones descartadas |
-| Comparar cambios | Huella SHA-256, selección de baseline e incertidumbre con pruebas repetidas |
-| Comprobar WebSocket | Prueba k6 de handshake y mensajes limitada a ws:// loopback, 5 segundos, 1 VU y hasta 100 sesiones; métricas de sesión, no latencia HTTP |
-| Analizar Go | Race detector, benchmarks, perfiles CPU, heap, goroutines, mutex/block, traza local y snapshots antes/durante/después |
-| Guardar evidencia | Exportación Markdown, JSON y SARIF para carreras observadas |
-
-**Piloto experimental de capacidad:** tres etapas de carga explícita local con SLO P95; no certifica capacidad de producción. Saturivo 0.2.0 ya implementa ventanas warm-up/medición/cool-down aisladas, comparaciones 3×3 con incertidumbre, navegación de hallazgos Go race a fuente verificada, pprof/trace/GC, HTTP real Go/Node/Python y WebSocket RFC6455. **No implementado o no validado:** gRPC/ghz, profilers especializados Node/Java/Python, WSL/SSH/Dev Containers E2E e IA BYO. Upgrade VSIX 0.1.0→0.2.0 con persistencia de historial PASS Windows/macOS/Linux en [CI #42422983667](https://github.com/Drako01/saturivo/actions/runs/42422983667). Las cuatro imágenes README fueron actualizadas con datos sintéticos, commit `6387739`; el CI postcapturas [CI #42424211042](https://github.com/Drako01/saturivo/actions/runs/42424211042) pasó 7/7 en `e777dda`; faltan revisión visual humana y el CI del SHA final tras esta actualización.
-
-## Instalación y uso
-
-**Requisitos:** VS Code 1.99+, Grafana k6 en `PATH`; Go instalado para análisis de concurrencia. Node.js 22+ y npm para compilar desde el repositorio público.
-
-~~~bash
-git clone https://github.com/Drako01/saturivo.git
-cd saturivo
-git switch feat/enterprise-aaaa-v0.1.1
-npm ci --ignore-scripts
-npm run verify
-npm run package:vsix
-~~~
-
-En VS Code ejecutá **Extensions: Install from VSIX…** y seleccioná `saturivo.vsix`.
-
-1. Iniciá una API descartable en `127.0.0.1`, usando datos sintéticos y dependencias aisladas.
-2. Abrí el **Centro de Control** desde el ícono Saturivo. Esto **no genera tráfico automáticamente**.
-3. Elegí **Configurar destino** y completá la URL local.
-4. Ejecutá una prueba rápida, una carga por usuarios virtuales o una tasa de llegadas (*open loop*). Podés cancelar.
-5. Revisá P95/P99, RPS, errores e historial; repetí el mismo escenario, elegí un baseline explícito y exportá resultados.
-
-**Editor propio:** en Pruebas de carga podés definir GET/HEAD, VUs, tasa de llegadas o etapas de rampa, duración, presupuesto y P95 objetivo. El calentamiento y enfriamiento opcionales se separan de la ventana medida: P50/P95/P99, errores y RPS se calculan únicamente para esa ventana, mientras el presupuesto sigue cubriendo toda la ejecución. La extensión revalida todo antes de ejecutar. **WebSocket:** existe una prueba separada de loopback que pide endpoint ws:// y consentimiento; sus métricas corresponden a sesiones WebSocket, no a requests HTTP.
-
-**Piloto de capacidad local:** configurá primero un SLO P95, elegí una URL HTTP con IP literal de loopback (por ejemplo `http://127.0.0.1:8080/health`) y ejecutá **Piloto de capacidad local**. Hace hasta 3 etapas acotadas de 10 segundos (10, 20 y 40 llegadas/s), con presupuesto finito, cancelación y corte por SLO o evidencia insuficiente. No representa el límite real de producción.
-
-## Configuración recomendada
-
-~~~json
-{
-  "saturivo.target": "http://127.0.0.1:8080/health",
-  "saturivo.k6Path": "k6",
-  "saturivo.durationSeconds": 10,
-  "saturivo.maxVirtualUsers": 100,
-  "saturivo.maxRequests": 10000,
-  "saturivo.sloMaxP95Ms": 250,
-  "saturivo.allowRemoteTargets": false,
-  "saturivo.goProfilerOrigin": "http://127.0.0.1:6060/"
-}
-~~~
-
-La duración admite 5–120 segundos; el límite global, 1–100 usuarios virtuales; y el presupuesto, 100–100000 solicitudes. Los presets incorporados usan cargas menores. El objetivo P95 es opcional; `0` lo desactiva.
-
-**Interpretación importante:** P95/P99 son percentiles de latencia; RPS representa throughput logrado; las iteraciones descartadas indican que el generador no pudo sostener la tasa solicitada. Un estado **INCONCLUSO** evita afirmar éxito cuando falta evidencia o se alcanzó el presupuesto de solicitudes.
-
-Cuando existen al menos tres ejecuciones compatibles por grupo, Saturivo permite una comparación estadística inicial de la mediana P95 con bootstrap. Una sola ejecución no prueba una mejora ni una regresión causal.
-
-## Concurrencia en Go
-
-**Detector de carreras:** con confirmación explícita ejecuta `go test -race ./...`. Los accesos concurrentes observados se asocian a archivos y líneas del panel **Problems** y pueden exportarse como SARIF. Que no aparezcan hallazgos no significa que el programa esté libre de carreras.
-
-**Benchmarks:** ejecuta `go test -run ^$ -bench . -benchmem ./...` después de confirmar. Los tests pueden ejecutar código del proyecto; usá entornos controlados.
-
-**Profiling:** habilitá `net/http/pprof` solamente en un listener HTTP local de desarrollo (por ejemplo, `127.0.0.1:6060`), configurá el origen en Saturivo y capturá CPU, heap, goroutines, mutex, block o una traza Go de duración acotada. Los artefactos quedan locales. El estado de las goroutines es una fotografía del momento, no una prueba definitiva de fugas.
-
-## Seguridad y privacidad
-
-- Sin carga ni profiling automáticos; cada ejecución requiere una acción del usuario.
-- Solo loopback de forma predeterminada. Un destino remoto necesita configuración explícita y confirmación por ejecución.
-- Tráfico HTTP de lectura (GET/HEAD), sin redirecciones y con límites de duración, concurrencia y solicitudes.
-- Comandos externos sin expansión por shell, con timeout, cancelación y salida acotada.
-- Profiling Go restringido a una IP literal de loopback, con límite de tamaño y duración.
-- Workspace Trust obligatorio; Webview protegida con CSP.
-- Sin telemetría propia, subidas automáticas ni envío de código a modelos de IA.
-- El historial local admite eliminación explícita. Perfiles y reportes pueden contener información sensible: revisalos antes de compartirlos.
-
-**No ejecutes pruebas de estrés contra producción o servicios de terceros sin autorización expresa.** Incluso una prueba local puede afectar una base de datos o un servicio downstream.
-
-## Calidad y estado
-
-El commit anterior `cbd3724` del PR #5 pasó las siete verificaciones del [CI #42404881890](https://github.com/Drako01/saturivo/actions/runs/42404881890): checks en Linux/Windows/macOS, integración real con k6, instalación VSIX en Extension Host, fixture Go race/pprof y artefactos de SBOM. Esto acredita solo ese commit, **no** los cambios posteriores ni el cumplimiento completo de Enterprise AAAA.
-
-Para conocer los pendientes reales, revisá el [checklist](ENTERPRISE_AAAA_UPGRADE_CHECKLIST.md), los [criterios de aceptación](ACCEPTANCE_CRITERIA.md) y el [plan maestro](ENTERPRISE_AAAA_MASTER_PLAN.md).
+<p align="center">
+  <a href="#primeros-pasos">Primeros pasos</a> ·
+  <a href="#archivos-de-escenario">Escenarios</a> ·
+  <a href="#línea-de-comandos-y-ci">CLI y CI</a> ·
+  <a href="#diagnóstico-de-go">Go</a> ·
+  <a href="#seguridad-y-privacidad">Seguridad</a> ·
+  <a href="../README.md">English</a> ·
+  <a href="README_PT-BR.md">Português</a>
+</p>
 
 ---
 
-**Saturivo** es desarrollado por **Alejandro Daniel Di Stefano — [ArmoTuSitio](https://armotusitio.com.ar)**. Licencia MIT. Repositorio público bajo licencia MIT; extensión todavía sin publicar.
+**Saturivo 1.0.0** maneja [Grafana k6](https://grafana.com/docs/k6/latest/) y las herramientas de Go desde un
+centro de control. Cada prueba tiene límites de usuarios, tiempo y solicitudes, arranca solo cuando vos lo
+pedís y deja evidencia que podés comparar, exportar y usar para cortar un pipeline.
 
-## Comunidad y contribuciones
+![Centro de control de Saturivo: próximo paso, indicadores con su cambio contra la línea base, distribución de latencia y respuestas por estado HTTP](../media/screenshots/control-center-overview-es.png)
 
-El repositorio de Saturivo es **público**. Aceptamos issues reproducibles, pruebas, documentación, accesibilidad y PRs siguiendo [CONTRIBUTING.md](../CONTRIBUTING.md) y el [Código de conducta](../CODE_OF_CONDUCT.md). Las vulnerabilidades se reportan en privado por [SECURITY.md](../SECURITY.md).
+<sub>Las capturas salen del panel real de la extensión con datos sintéticos rotulados; no son resultados de
+mediciones.</sub>
 
-Las protecciones **ya están activas** en GitHub: [Protect main](https://github.com/Drako01/saturivo/rules/26766004) y [Protect release tags](https://github.com/Drako01/saturivo/rules/26766025). Se verificaron contra las configuraciones de Orquestivo. Consultá [RULESETS.md](RULESETS.md), el [modelo de gobernanza](GOVERNANCE.md) y [SUPPORT.md](../SUPPORT.md).
+## Qué te da
+
+| Querés saber… | Saturivo te da |
+| --- | --- |
+| ¿Cómo se comporta mi endpoint con carga controlada? | P50/P95/P99, rendimiento, tasa de error, clases de estado HTTP e iteraciones descartadas, con lazo cerrado, lazo abierto o rampa |
+| ¿Mi cambio lo hizo más lento? | Huella del workload, historial local, variación de cada indicador contra la última ejecución comparable y pruebas 3 contra 3 con incertidumbre |
+| ¿El CI puede detectar una regresión? | La línea de comandos `saturivo`, con código de salida según el objetivo, JUnit XML, resumen en Markdown, HTML y JSON |
+| ¿Es el código o el runtime? | Detector de carreras de Go con hallazgos enlazados al código y SARIF, benchmarks, perfiles pprof, trazas y líneas de tiempo de goroutines y GC |
+| ¿Puedo probar llamadas reales sin riesgo? | POST, PUT, PATCH y DELETE con cabeceras y cuerpo, desactivados por defecto, confirmados en cada ejecución y con las credenciales en el almacén seguro de VS Code |
+
+## El centro de control
+
+Se abre en una pestaña del editor y siempre te muestra el **próximo paso**: elegir el destino, verificar la
+instalación, ejecutar una primera prueba y comparar. Cada acción que no está disponible explica por qué,
+una prueba en curso muestra su avance con **Cancelar** a un clic, y la barra de estado mantiene visible lo
+que está pasando aunque cierres la pestaña. La interfaz sigue tu tema de VS Code (incluido alto contraste),
+se maneja con teclado, respeta la preferencia de movimiento reducido y está en español, inglés y portugués.
+
+<details>
+<summary><strong>Más vistas: pruebas de carga, ejecución en vivo, evidencia, Go y ayuda</strong></summary>
+
+### Pruebas de carga — presets y estudio de escenarios con vista previa
+
+![Vista de pruebas de carga con cuatro presets acotados y el estudio de escenarios](../media/screenshots/control-center-load.png)
+
+### Prueba en curso — avance y Cancelar
+
+![Tarjeta de ejecución en vivo con avance, tiempo transcurrido y botón Cancelar](../media/screenshots/control-center-running.png)
+
+### Evidencia — historial, inspector y exportaciones
+
+![Historial de ejecuciones con estado del objetivo y acciones de exportación](../media/screenshots/control-center-history.png)
+
+### Go y runtime — diagnósticos opcionales
+
+![Diagnóstico de Go: carreras, perfiles, línea de tiempo de carga, benchmarks y procesos](../media/screenshots/control-center-diagnostics.png)
+
+</details>
+
+## Primeros pasos
+
+**Requisitos:** VS Code 1.99 o posterior y [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) en el
+`PATH`. Go es opcional (carreras, benchmarks y perfiles).
+
+1. Instalá **Saturivo** desde Visual Studio Marketplace u Open VSX.
+2. Abrí el ícono de Saturivo en la barra de actividad. Abrir el centro de control nunca envía tráfico.
+3. Indicá un servicio tuyo con **Cambiar** destino (por defecto `http://127.0.0.1:8080/`).
+4. Elegí **Verificar instalación**: busca k6 y Go y valida el destino sin enviar carga.
+5. Ejecutá la prueba **Smoke** y repetila: el centro de control compara las dos ejecuciones.
+
+La guía **Primeros pasos con Saturivo** (Ayuda → Primeros pasos) recorre lo mismo dentro de VS Code.
+
+## Pruebas de carga
+
+| Preset | Modelo | Qué muestra |
+| --- | --- | --- |
+| Smoke | 1 usuario virtual | Que el destino responde y una primera lectura de latencia |
+| Estrés | Hasta 20 usuarios concurrentes | Cómo crece la latencia con contención |
+| Tasa de llegada | 25 solicitudes por segundo | Encolamiento y trabajo descartado, sin importar el tiempo de respuesta |
+| Rampa | 0 → 10 → 0 usuarios en 20 s | El comportamiento cuando cambia la carga |
+
+En el **estudio de escenarios** podés ajustar cualquiera antes de ejecutarlo: método, cabeceras, cuerpo,
+modelo, usuarios, tasa de llegadas, etapas de rampa, calentamiento y enfriamiento (excluidos de los
+percentiles medidos), presupuesto de solicitudes y objetivo de P95. La vista previa muestra exactamente qué
+se va a ejecutar, y las combinaciones inválidas se bloquean antes de enviar nada.
+
+Cada ejecución está limitada por `saturivo.maxVirtualUsers`, `saturivo.maxRequests` y una duración de 5 a
+120 s, y se puede cancelar en cualquier momento.
+
+### Métodos de escritura, cabeceras y secretos
+
+POST, PUT, PATCH y DELETE vienen apagados porque pueden modificar datos. Para usarlos, activá
+`saturivo.allowWriteMethods` en tu configuración de **usuario** (un repositorio no puede activarlo por vos);
+igual cada ejecución pide confirmación.
+
+Las cabeceras con credenciales (`Authorization`, `Cookie`, claves de API, tokens) tienen que usar una
+referencia a un secreto:
+
+```text
+Authorization: Bearer {{secret:API_TOKEN}}
+```
+
+Guardá el valor con **Administrar secretos**. Queda en el almacén seguro de VS Code, se le pasa a k6 por su
+entorno al ejecutar y nunca se escribe en el script generado, el historial ni los informes. Si un secreto
+referenciado no existe, la ejecución se detiene antes de enviar solicitudes. Los informes registran el
+nombre de las cabeceras y el SHA-256 y tamaño del cuerpo, nunca los valores.
+
+## Archivos de escenario
+
+Guardá los workloads junto a tu código en `.saturivo/scenarios/*.json`. VS Code los valida y autocompleta con
+el esquema JSON incluido, y las claves desconocidas se rechazan en lugar de ignorarse.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/Drako01/saturivo/main/schemas/scenario.schema.json",
+  "version": 1,
+  "name": "Checkout",
+  "method": "POST",
+  "durationSeconds": 30,
+  "virtualUsers": 10,
+  "maxRequests": 20000,
+  "slo": { "maxP95Ms": 300, "maxErrorPercent": 1 },
+  "headers": { "Content-Type": "application/json", "Authorization": "Bearer {{secret:API_TOKEN}}" },
+  "body": "{\"sku\": 42, \"quantity\": 1}"
+}
+```
+
+Sin `target`, el archivo usa la configuración `saturivo.target`. Usá **Nuevo archivo de escenario** para
+empezar desde una plantilla, **Guardar como archivo** en el estudio para exportar lo que diseñaste y
+**Ejecutar archivo de escenario** (también en la barra del editor) para correr el archivo abierto.
+
+## Línea de comandos y CI
+
+La misma validación, los mismos límites y la misma evidencia están disponibles en el comando `saturivo`,
+así los escenarios que versionás pueden cortar un pipeline.
+
+```sh
+npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json \
+  --junit reports/saturivo.xml --markdown reports/saturivo.md --json reports/run.json
+```
+
+| Código | Significado |
+| --- | --- |
+| `0` | Objetivo cumplido, o sin objetivo configurado |
+| `1` | Objetivo no cumplido |
+| `2` | No concluyente (por ejemplo, se alcanzó el presupuesto de solicitudes) |
+| `3` | Uso, escenario o secreto inválido: no se envió nada |
+| `4` | Error de ejecución (falta k6 o k6 falló) |
+| `130` | Cancelado |
+
+Opciones: `--target`, `--allow-remote`, `--allow-write`, `--max-vus`, `--max-requests`, `--k6`, `--json`,
+`--markdown`, `--html`, `--junit`, `--baseline <run.json>` y `--language en|es|pt-br`. Los hosts remotos y
+los métodos de escritura necesitan su flag; los secretos `{{secret:NOMBRE}}` se leen de
+`SATURIVO_SECRET_NOMBRE`. `saturivo validate <archivo>` revisa un archivo sin ejecutarlo y
+`saturivo --help` muestra la referencia completa.
+
+### GitHub Actions
+
+```yaml
+jobs:
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: grafana/setup-k6-action@v1
+      - name: Levantar el servicio a probar
+        run: docker compose up -d api   # tu propio servicio
+      - name: Prueba de carga
+        env:
+          SATURIVO_SECRET_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
+        run: >
+          npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json
+          --allow-write --junit saturivo.xml --markdown "$GITHUB_STEP_SUMMARY"
+```
+
+El archivo JUnit funciona con cualquier visor de tests (GitHub, GitLab, Jenkins, Azure DevOps): un objetivo
+no cumplido es un fallo y un resultado no concluyente, un error. Pasá un `--json` anterior como
+`--baseline` para sumar la comparación a los informes.
+
+## Diagnóstico de Go
+
+Todo usa tus herramientas de Go locales, se ejecuta solo después de que confirmás y queda en tu máquina.
+
+- **Detector de carreras:** ejecuta `go test -race ./...` y enlaza cada carrera observada a su archivo y
+  línea en Problemas; podés exportar los hallazgos como SARIF. Sin hallazgos significa que no se observó
+  ninguna carrera en los caminos ejecutados.
+- **Benchmarks:** ejecuta `go test -run ^$ -bench . -benchmem ./...`.
+- **Perfil del runtime:** captura CPU, heap, goroutines, mutex, bloqueos o una traza desde un endpoint
+  `net/http/pprof` en loopback (`saturivo.goProfilerOrigin`).
+- **Línea de tiempo de carga:** registra goroutines y contadores de GC antes, durante y después de una carga
+  local corta.
+- **Inspección de procesos:** lee memoria e hilos de un proceso local de Node, Java o Python en Linux.
+
+Los perfiles y las trazas pueden tener rutas y datos internos; revisalos antes de compartirlos.
+
+## Configuración
+
+| Configuración | Valor por defecto | Para qué sirve |
+| --- | --- | --- |
+| `saturivo.target` | `http://127.0.0.1:8080/` | URL a probar; no se envía nada hasta ejecutar una prueba |
+| `saturivo.allowRemoteTargets` | `false` | Permite hosts no locales (configuración de usuario; se confirma en cada ejecución) |
+| `saturivo.allowWriteMethods` | `false` | Permite POST, PUT, PATCH y DELETE (configuración de usuario; se confirma en cada ejecución) |
+| `saturivo.durationSeconds` | `10` | Duración de los presets, de 5 a 120 s |
+| `saturivo.maxVirtualUsers` | `100` | Tope de usuarios virtuales concurrentes, de 1 a 100 |
+| `saturivo.maxRequests` | `10000` | Presupuesto de solicitudes por ejecución, de 100 a 100000 |
+| `saturivo.sloMaxP95Ms` | `0` | Objetivo de P95 para los presets; 0 lo desactiva |
+| `saturivo.historyRetention` | `100` | Ejecuciones guardadas por workspace |
+| `saturivo.language` | `auto` | `auto` (sigue a VS Code), `en`, `es` o `pt-br` |
+| `saturivo.k6Path` | `k6` | Ejecutable de k6 (configuración de máquina) |
+| `saturivo.goProfilerOrigin` | `http://127.0.0.1:6060/` | Origen pprof en loopback (configuración de máquina) |
+
+## Cómo leer los resultados
+
+- **P95/P99** describen las solicitudes medidas en esa ejecución, no una garantía de producción.
+- **Iteraciones descartadas** indican que no se sostuvo la tasa pedida; no son errores del servidor.
+- **Objetivo cumplido / no cumplido / no concluyente** evalúan tu objetivo y la calidad de la evidencia.
+  Llegar al presupuesto de solicitudes o tener una muestra muy chica vuelve el resultado no concluyente.
+- **Las comparaciones** usan ejecuciones con la misma huella de workload. Un solo par es una observación;
+  las pruebas repetidas (tres por lado) suman una estimación de incertidumbre. Ver la
+  [metodología](METHODOLOGY.md).
+
+## Seguridad y privacidad
+
+- No se inicia tráfico, perfilado ni procesos sin una acción explícita.
+- Destinos en loopback por defecto; los hosts remotos y los métodos de escritura requieren configuración de
+  usuario y confirmación.
+- No se siguen redirecciones, se rechazan direcciones remotas privadas o de uso especial, y cada ejecución
+  tiene límites estrictos de usuarios, tiempo y solicitudes.
+- Las credenciales viven en el almacén seguro de VS Code (o en `SATURIVO_SECRET_*` en CI) y nunca llegan a
+  scripts, historial ni informes. Las query strings de las URL se ocultan en la interfaz y en los informes.
+- Las rutas de ejecutables son configuraciones de máquina, así que un workspace no puede elegir qué se ejecuta.
+- No se admiten workspaces no confiables; el centro de control corre con una Content Security Policy estricta.
+- Sin telemetría y sin envíos a la nube.
+
+Probá solo servicios propios o que tengas autorización para probar. Ver [SECURITY.md](../SECURITY.md) y
+[PRIVACY.md](../PRIVACY.md).
+
+## Desarrollo
+
+```sh
+npm ci --ignore-scripts
+npm run verify                    # tipos, lint, tests con cobertura, manifiesto y controles de release
+npm run test:integration:k6       # k6 real contra un servicio local de prueba
+npm run test:integration:cli      # el comando saturivo de punta a punta
+npm run test:integration:vscode   # Extension Host real de VS Code
+npm run screenshots:readme        # regenera las capturas
+```
+
+El código está organizado en capas: `src/core` (validación, adaptadores de k6 y Go, evidencia), `src/ui`
+(renderizado del centro de control y gráficos), `src/host` (servicios y comandos de VS Code), `src/cli`
+(línea de comandos) y `src/i18n` (inglés, español y portugués). Ver [ARCHITECTURE.md](../ARCHITECTURE.md),
+[CONTRIBUTING.md](../CONTRIBUTING.md) y la [revisión de UX](UX_REVIEW.md).
+
+---
+
+<p align="center">
+  <strong>Saturivo</strong> · Evidencia de ingeniería en lugar de suposiciones<br>
+  Desarrollado por <strong>Alejandro Daniel Di Stefano</strong> — <a href="https://armotusitio.com.ar">ArmoTuSitio</a><br>
+  <a href="../LICENSE">Licencia MIT</a>
+</p>

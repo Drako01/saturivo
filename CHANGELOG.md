@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.0.0] — 2026-12-05
+
+### Added
+
+- **Redesigned Control Center.** A guided next step with four stages (target, setup, first run, compare),
+  KPIs with their change against the last comparable run, latency distribution, HTTP status breakdown, P95
+  trend and a side-by-side comparison; every chart has a table with the exact values.
+- **Live run feedback.** A live card with determinate progress, phase and Cancel, plus a status-bar item that
+  keeps the state visible when the panel is closed.
+- **Write methods with secrets.** POST, PUT, PATCH and DELETE with headers and bodies, behind the
+  `saturivo.allowWriteMethods` user setting and a confirmation on every run. Credentials use
+  `{{secret:NAME}}` references stored in VS Code secret storage and never reach scripts, history or reports.
+- **Scenario files.** `.saturivo/scenarios/*.json` with a JSON schema for validation and completion, strict
+  parsing, templates, "Save as file" from the studio and "Run scenario file" from the editor title.
+- **`saturivo` command line** for terminals and CI: `run` and `validate`, exit codes per objective, JUnit XML,
+  Markdown, HTML and JSON outputs, `--baseline` comparison and secrets from `SATURIVO_SECRET_*`.
+- **Standalone HTML report** with the same charts as the Control Center, no scripts and no network access.
+- **Portuguese (Brazil)** across the Control Center, commands, settings, reports and documentation, and a
+  `saturivo.language` setting to choose the language independently of VS Code.
+- Getting-started walkthrough, command icons, Help tab with setup checks, keyboard shortcuts and safety notes,
+  error notifications with a recovery action, and Settings, Log and walkthrough entry points.
+
+### Changed
+
+- The Control Center updates only the regions that changed, keeping focus, scroll and form edits.
+- One primary action per page; unavailable actions explain why, both visually and to screen readers.
+- The extension host is split into settings, session, services and command modules; built-in presets live in
+  the core and feed both the preset buttons and the studio.
+- Lint with ESLint (type-aware rules) is part of `npm run verify`; VS Code API types are pinned to the 1.99
+  baseline declared in `engines`.
+- Screenshots are excluded from the VSIX and regenerated from the real renderer in three languages.
+
+### Compatibility
+
+- Stored runs from earlier versions still load, and GET/HEAD workloads keep their fingerprint, so comparisons
+  with older history keep working. Settings and command identifiers are unchanged; new ones are additive.
+- Going back to 0.4.1 is safe: it reads plain GET/HEAD runs recorded by 1.0.0 and skips runs with headers, a
+  body or a write method. Those files stay on disk and show up again after updating to 1.0.0.
 
 ## [0.4.1] — 2026-11-11
 
