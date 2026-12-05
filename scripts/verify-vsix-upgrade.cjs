@@ -4,9 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const {
-  downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath,
-} = require("@vscode/test-electron");
+const { downloadAndUnzipVSCode } = require("@vscode/test-electron");
+const { vscodeCliCommand } = require("./vscode-cli.cjs");
 
 const BASE = "a3eaa3768b6b43e811a0b7b6bf1b71e574a644a0";
 const CANDIDATE_VERSION = require("../package.json").version;
@@ -37,21 +36,8 @@ function npmCommand(args, cwd, timeout = 180000) {
 }
 
 function vscodeCli(executable, directory, args) {
-  const [binary, ...prefix] = resolveCliArgsFromVSCodeExecutablePath(executable);
-  const cliArgs = [...prefix, "--extensions-dir", directory, ...args];
-  if (process.platform === "win32" && /\\code\.cmd$/i.test(binary)) {
-    // @vscode/test-electron resolves a Windows .cmd shim. Node spawnSync with
-    // shell:false cannot execute .cmd (EINVAL). Launch Code.exe as its own
-    // Electron/Node CLI directly instead of running an unsafe cmd.exe shell.
-    const appRoot = path.resolve(path.dirname(binary), "..");
-    const electron = path.join(appRoot, "Code.exe");
-    const cliJs = path.join(appRoot, "resources", "app", "out", "cli.js");
-    assert(fs.existsSync(electron) && fs.existsSync(cliJs),
-      "Installed VS Code Windows archive is missing its native CLI");
-    return command(electron, [cliJs, ...cliArgs], process.cwd(), 120000,
-      { ELECTRON_RUN_AS_NODE: "1" });
-  }
-  return command(binary, cliArgs, process.cwd());
+  const { binary, args: prefix, env } = vscodeCliCommand(executable);
+  return command(binary, [...prefix, "--extensions-dir", directory, ...args], process.cwd(), 120000, env);
 }
 
 function installedExtensions(executable, directory) {

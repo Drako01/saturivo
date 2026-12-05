@@ -27,11 +27,11 @@ test("PR CI runs once and the merge to main triggers only the release workflow",
   const root = path.join(__dirname, "..", ".github", "workflows");
   const ci = fs.readFileSync(path.join(root, "ci.yml"), "utf8");
   const pub = fs.readFileSync(path.join(root, "publish.yml"), "utf8");
-  assert.match(ci, /^  pull_request:\s*$/m);
-  assert.doesNotMatch(ci, /^  push:\s*$/m, "CI must never run again on main merge");
-  assert.match(pub, /^  push:\s*\n    branches: \[main\]/m);
-  assert.doesNotMatch(pub, /^    tags: /m, "Tag creation must not re-trigger publication");
-  assert.match(pub, /^  workflow_dispatch:\s*$/m);
+  assert.match(ci, /^ {2}pull_request:\s*$/m);
+  assert.doesNotMatch(ci, /^ {2}push:\s*$/m, "CI must never run again on main merge");
+  assert.match(pub, /^ {2}push:\s*\n {4}branches: \[main\]/m);
+  assert.doesNotMatch(pub, /^ {4}tags: /m, "Tag creation must not re-trigger publication");
+  assert.match(pub, /^ {2}workflow_dispatch:\s*$/m);
   assert.ok(pub.includes("run: node scripts/verify-merge-ci.cjs"));
   assert.ok(pub.includes("CONFIRMATION: ${{ inputs.confirmation }}"));
   assert.match(pub, /environment: marketplace/);
@@ -44,7 +44,7 @@ test("publish reuses successful PR evidence and only builds/packages release art
   assert.doesNotMatch(pub, /npm run verify\b/);
   assert.match(pub, /Build and package validated main tree/);
   assert.match(pub, /node scripts\/vsix-checksum\.cjs write saturivo\.vsix/);
-  assert.match(pub, /^  release-tag:\s*$/m);
+  assert.match(pub, /^ {2}release-tag:\s*$/m);
   assert.match(pub, /needs: \[authorize, package, release-tag\]/);
   assert.match(pub, /needs: \[authorize, package, release-tag, marketplace, open-vsx\]/);
 });

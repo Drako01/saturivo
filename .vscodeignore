@@ -14,3 +14,7 @@ out/test/**
 reports/**
 *.sha256
 saturivo-sbom.cdx.json
+media/screenshots/**
+eslint.config.mjs
+.npmignore
+*.tgz

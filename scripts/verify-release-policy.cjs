@@ -19,16 +19,16 @@ function jobBlock(source, job) {
   const start = source.indexOf(marker, source.indexOf("\njobs:\n"));
   assert(start >= 0, "Missing publish job: " + job);
   const tail = source.slice(start + marker.length);
-  const end = tail.search(/^  [a-z][a-z0-9-]*:\s*$/m);
+  const end = tail.search(/^ {2}[a-z][a-z0-9-]*:\s*$/m);
   return end < 0 ? tail : tail.slice(0, end);
 }
 
 function inspectWorkflow(source) {
   // Windows checkout may use CRLF; inspect the same logical YAML everywhere.
   source = source.replace(/\r+\n/g, "\n");
-  assert.match(source, /^on:\s*\n  push:\s*\n    branches: \[main\]/m,
+  assert.match(source, /^on:\s*\n {2}push:\s*\n {4}branches: \[main\]/m,
     "Publish must trigger on main only");
-  assert.doesNotMatch(source, /^  pull_request:/m,
+  assert.doesNotMatch(source, /^ {2}pull_request:/m,
     "Do not publish directly from pull requests");
   const authorize = jobBlock(source, "authorize");
   assert.match(authorize, /run: node scripts\/verify-merge-ci\.cjs/,
@@ -49,7 +49,7 @@ function inspectWorkflow(source) {
     assert.match(section, /needs: \[authorize, package, release-tag/,
       "Publisher must depend on authorized tag and package: " + job);
     if (job !== "github-release") {
-      assert.match(section, /^      id-token: write$/m,
+      assert.match(section, /^ {6}id-token: write$/m,
         "Registry publisher requires an environment-scoped OIDC token");
     }
   }
