@@ -100,6 +100,7 @@ function audit(file) {
     "extension/THIRD_PARTY_NOTICES.md",
     "extension/out/src/extension.js", "extension/media/saturivo-icon.png",
     "extension/media/activity.svg",
+    "extension/out/mcp.mjs", "extension/out/mcp-tools.json", "extension/out/mcp-licenses.txt",
   ];
   const normalized = new Set(files.map(name => name.toLowerCase()));
   for (const name of needed) assert(normalized.has(name.toLowerCase()), "Missing required VSIX file: " + name);

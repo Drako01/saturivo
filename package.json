@@ -2,7 +2,7 @@
   "name": "saturivo",
   "displayName": "Saturivo",
   "description": "Bounded load tests, performance evidence and Go runtime diagnostics for your APIs, inside VS Code and in CI.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "armotusitio",
   "author": {
     "name": "Alejandro Daniel Di Stefano",
@@ -58,6 +58,17 @@
   "activationEvents": [
     "onView:saturivo.control"
   ],
+  "armotusitio": {
+    "mcp": {
+      "protocol": 1,
+      "command": "node",
+      "args": [
+        "out/mcp.mjs",
+        "mcp"
+      ],
+      "tools": "out/mcp-tools.json"
+    }
+  },
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false
@@ -447,14 +458,14 @@
     ]
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.mcp.json",
     "build": "tsc -p tsconfig.json",
     "prepare": "tsc -p tsconfig.json",
-    "test": "npm run build && node scripts/run-tests.cjs",
+    "test": "npm run build && npm run build:mcp && node scripts/run-tests.cjs",
     "smoke:manifest": "node scripts/verify-manifest.cjs",
-    "verify": "npm run typecheck && npm run lint && npm run test && npm run smoke:manifest && npm run rulesets:check && npm run test:licenses && node --test test/vsix-audit.test.cjs test/release-governance.test.cjs test/rulesets-sync.test.cjs test/coverage-gate.test.cjs test/documentation-sync.test.cjs",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run smoke:manifest && npm run rulesets:check && npm run test:licenses && node --test test/vsix-audit.test.cjs test/release-governance.test.cjs test/rulesets-sync.test.cjs test/coverage-gate.test.cjs test/documentation-sync.test.cjs test/mcp.test.cjs",
     "package:vsix": "npm run verify && vsce package --no-dependencies --out saturivo.vsix",
-    "vscode:prepublish": "npm run build",
+    "vscode:prepublish": "npm run build && npm run build:mcp",
     "test:integration:k6": "node scripts/k6-smoke.cjs",
     "test:integration:vscode": "node scripts/run-vscode-host.cjs",
     "rulesets:check": "node scripts/rulesets.mjs --check",
@@ -473,14 +484,17 @@
     "test:integration:network-adversarial": "node scripts/network-adversarial-smoke.cjs",
     "test:integration:upgrade": "node scripts/verify-vsix-upgrade.cjs",
     "test:integration:cli": "node scripts/cli-smoke.cjs",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "build:mcp": "node scripts/build-mcp.mjs"
   },
   "devDependencies": {
+    "@armotusitio/mcp-kit": "^0.1.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.30",
     "@types/vscode": "~1.99.1",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.74.0"

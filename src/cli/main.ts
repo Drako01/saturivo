@@ -7,15 +7,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { readBoundedRegularTextFile } from "../core/bounded-file";
 import { CancelledError } from "../core/cancelled-error";
 import { compareRuns } from "../core/comparison";
-import { migrateImportedRun } from "../core/history";
+import { readRunFile } from "../core/history";
 import { MissingSecretError, requestSecretNames } from "../core/http-request";
 import { junitReport } from "../core/junit";
 import { runK6 } from "../core/k6";
 import { markdownReport } from "../core/report";
-import { MAX_SCENARIO_FILE_BYTES, parseScenarioFile } from "../core/scenario-file";
+import { InvalidScenarioFileError, readScenarioFile } from "../core/scenario-file";
 import type { RunResult, Scenario } from "../core/types";
 import { saturivoVersion } from "../core/version";
 import { runReportHtml } from "../ui/report-html";
@@ -32,19 +31,17 @@ interface Io {
 }
 
 async function loadScenario(file: string, options: RunOptions): Promise<Scenario> {
-  const text = await readBoundedRegularTextFile(resolve(file), MAX_SCENARIO_FILE_BYTES);
-  let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new UsageError(file + " is not valid JSON"); }
   try {
-    return parseScenarioFile(raw, options.target, targetPolicy(options));
+    return await readScenarioFile(resolve(file), options.target, targetPolicy(options));
   } catch (error) {
-    throw new UsageError(file + ": " + (error instanceof Error ? error.message : String(error)));
+    if (!(error instanceof InvalidScenarioFileError)) throw error;
+    throw new UsageError(error.notJson ? file + " is not valid JSON" : file + ": " + error.message);
   }
 }
 
 async function readBaseline(file: string): Promise<RunResult> {
   try {
-    return migrateImportedRun(JSON.parse(await readBoundedRegularTextFile(resolve(file), 4_000_000)) as unknown);
+    return await readRunFile(resolve(file));
   } catch (error) {
     throw new UsageError("--baseline " + file + ": " + (error instanceof Error ? error.message : String(error)));
   }

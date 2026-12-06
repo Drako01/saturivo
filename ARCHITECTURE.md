@@ -33,6 +33,7 @@ VS Code, and the same core runs inside the extension and in the `saturivo` comma
 | `src/ui` | Pure rendering: the Control Center markup, its client script, charts, the next-step model and the standalone HTML report | `core`, `i18n` |
 | `src/host` | VS Code integration: typed settings, session state, secret storage, the task runner with error recovery, command modules, the Control Center panel and the status bar | `core`, `ui`, `i18n`, `vscode` |
 | `src/cli` | The `saturivo` command: argument contract, policy from flags, secrets from the environment, exit codes | `core`, `ui`, `i18n` |
+| `src/mcp.mts` | MCP server for AI agents, bundled by `scripts/build-mcp.mjs` to `out/mcp.mjs` with `@armotusitio/mcp-kit`: read-only tools over scenario files, saved runs and the local toolchain; it never starts a load test | `core`, `cli/args` (defaults) |
 
 ## Control Center
 

@@ -1,8 +1,14 @@
 # Saturivo — estado verificable
 
-**Versión actual: Saturivo 1.0.0.** Se publica en Visual Studio Marketplace, Open VSX y GitHub Releases desde
+**Versión actual: Saturivo 1.1.0.** Se publica en Visual Studio Marketplace, Open VSX y GitHub Releases desde
 `main` protegido mediante `publish.yml`, con el mismo VSIX verificado para los tres destinos. La versión anterior
-publicada es la 0.4.1.
+publicada es la 1.0.0.
+
+## Alcance de 1.1.0
+
+- Servidor MCP (`out/mcp.mjs`) para agentes de IA como Lola en ArmotuSitio IDE, con tres herramientas de solo
+  lectura: revisar escenarios, comparar corridas guardadas y verificar k6 y Go. No inicia pruebas de carga.
+- La lectura de escenarios y de corridas guardadas es una sola, compartida por la línea de comandos y el servidor.
 
 ## Alcance de 1.0.0
 
@@ -32,7 +38,7 @@ publicada es la 0.4.1.
   con tecnologías de asistencia.
 - Validación manual en hosts remotos (WSL, Remote-SSH, Dev Containers) según [REMOTE_VALIDATION.md](docs/REMOTE_VALIDATION.md).
 - Publicación de la línea de comandos en npm: hoy se instala desde el tag de GitHub
-  (`npx github:Drako01/saturivo#v1.0.0`).
+  (`npx github:Drako01/saturivo#v1.1.0`).
 
 Documentación: [README](README.md), [revisión de UX](docs/UX_REVIEW.md), [arquitectura](ARCHITECTURE.md),
 [proceso de release](docs/RELEASE_AUTOMATION.md).

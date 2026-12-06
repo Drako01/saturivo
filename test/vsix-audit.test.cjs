@@ -11,6 +11,7 @@ const required = [
     "extension/THIRD_PARTY_NOTICES.md",
   "extension/out/src/extension.js", "extension/media/saturivo-icon.png",
   "extension/media/activity.svg",
+    "extension/out/mcp.mjs", "extension/out/mcp-tools.json", "extension/out/mcp-licenses.txt",
 ];
 
 /** Minimal stored ZIP writer for adversarial central-directory metadata. */

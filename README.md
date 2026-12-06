@@ -23,7 +23,7 @@
 
 ---
 
-**Saturivo 1.0.0** drives [Grafana k6](https://grafana.com/docs/k6/latest/) and the Go toolchain from one
+**Saturivo 1.1.0** drives [Grafana k6](https://grafana.com/docs/k6/latest/) and the Go toolchain from one
 Control Center. Every test is bounded in users, time and requests, starts only when you ask, and leaves
 evidence you can compare, export and gate a pipeline on.
 
@@ -152,7 +152,7 @@ The same validation, limits and evidence are available as the `saturivo` command
 you commit can gate a pipeline.
 
 ```sh
-npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json \
+npx --yes github:Drako01/saturivo#v1.1.0 run .saturivo/scenarios/checkout.json \
   --junit reports/saturivo.xml --markdown reports/saturivo.md --json reports/run.json
 ```
 
@@ -187,13 +187,25 @@ jobs:
         env:
           SATURIVO_SECRET_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
         run: >
-          npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json
+          npx --yes github:Drako01/saturivo#v1.1.0 run .saturivo/scenarios/checkout.json
           --allow-write --junit saturivo.xml --markdown "$GITHUB_STEP_SUMMARY"
 ```
 
 The JUnit file works with any test-report viewer (GitHub, GitLab, Jenkins, Azure DevOps): a missed
 objective is a failure, an inconclusive result an error. Pass a previous `--json` result as `--baseline` to
 add the comparison to the reports.
+
+## AI agents (MCP)
+
+Saturivo ships an MCP server, so AI agents such as Lola in ArmotuSitio IDE can use it without any setup. The IDE finds it inside the installed extension and passes the open project. Other MCP clients can start it with `node <extension folder>/out/mcp.mjs mcp` and the project in `ARMOTUSITIO_PROJECT_ROOT`.
+
+| Tool | What it does |
+| --- | --- |
+| `saturivo_check_scenarios` | Validates `.saturivo/scenarios/*.json` (or one file) with the command line rules and reports method, model, VUs, duration, objectives, header and secret names, and whether `--allow-remote` or `--allow-write` is needed. |
+| `saturivo_compare_results` | Compares two saved runs (`saturivo run --json` or a Control Center export): improvement, regression, stable or inconclusive, with the p95, throughput and error changes. |
+| `saturivo_check_setup` | Says whether k6 and Go are installed, with their versions. |
+
+The three tools only read: they never start a load test or send a request, and they never return header values, bodies or secrets. Load tests stay in the Control Center and the command line, where you start them.
 
 ## Go diagnostics
 

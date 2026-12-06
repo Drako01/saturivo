@@ -24,6 +24,12 @@ export default tseslint.config(
     },
   },
   {
+    // The MCP server is an ES module bundled by esbuild; its own tsconfig sets Bundler resolution.
+    files: ["src/mcp.mts"],
+    extends: [...tseslint.configs.recommendedTypeChecked],
+    languageOptions: { parserOptions: { project: ["./tsconfig.mcp.json"], tsconfigRootDir: import.meta.dirname } },
+  },
+  {
     // Test doubles implement async interfaces without awaiting anything.
     files: ["test/**/*.ts"],
     rules: { "@typescript-eslint/require-await": "off" },

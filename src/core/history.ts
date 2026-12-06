@@ -161,6 +161,14 @@ export function migrateImportedRun(value: unknown): RunResult {
   return migrated;
 }
 
+/** Largest run evidence file read from disk (`saturivo run --baseline`, the MCP server). */
+export const MAX_RUN_FILE_BYTES = 4_000_000;
+
+/** Reads run evidence written by `saturivo run --json` or exported from the Control Center. */
+export async function readRunFile(file: string): Promise<RunResult> {
+  return migrateImportedRun(JSON.parse(await readBoundedRegularTextFile(file, MAX_RUN_FILE_BYTES)) as unknown);
+}
+
 export class HistoryStore {
   private readonly directory: string;
   private retention: number;

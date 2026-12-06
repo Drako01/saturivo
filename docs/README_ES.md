@@ -20,7 +20,7 @@
 
 ---
 
-**Saturivo 1.0.0** maneja [Grafana k6](https://grafana.com/docs/k6/latest/) y las herramientas de Go desde un
+**Saturivo 1.1.0** maneja [Grafana k6](https://grafana.com/docs/k6/latest/) y las herramientas de Go desde un
 centro de control. Cada prueba tiene límites de usuarios, tiempo y solicitudes, arranca solo cuando vos lo
 pedís y deja evidencia que podés comparar, exportar y usar para cortar un pipeline.
 
@@ -146,7 +146,7 @@ La misma validación, los mismos límites y la misma evidencia están disponible
 así los escenarios que versionás pueden cortar un pipeline.
 
 ```sh
-npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json \
+npx --yes github:Drako01/saturivo#v1.1.0 run .saturivo/scenarios/checkout.json \
   --junit reports/saturivo.xml --markdown reports/saturivo.md --json reports/run.json
 ```
 
@@ -182,13 +182,25 @@ jobs:
         env:
           SATURIVO_SECRET_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
         run: >
-          npx --yes github:Drako01/saturivo#v1.0.0 run .saturivo/scenarios/checkout.json
+          npx --yes github:Drako01/saturivo#v1.1.0 run .saturivo/scenarios/checkout.json
           --allow-write --junit saturivo.xml --markdown "$GITHUB_STEP_SUMMARY"
 ```
 
 El archivo JUnit funciona con cualquier visor de tests (GitHub, GitLab, Jenkins, Azure DevOps): un objetivo
 no cumplido es un fallo y un resultado no concluyente, un error. Pasá un `--json` anterior como
 `--baseline` para sumar la comparación a los informes.
+
+## Agentes de IA (MCP)
+
+Saturivo trae un servidor MCP, así los agentes de IA como Lola en ArmotuSitio IDE lo usan sin configurar nada. El IDE lo encuentra dentro de la extensión instalada y le pasa el proyecto abierto. Otros clientes MCP pueden iniciarlo con `node <carpeta de la extensión>/out/mcp.mjs mcp` y el proyecto en `ARMOTUSITIO_PROJECT_ROOT`.
+
+| Herramienta | Qué hace |
+| --- | --- |
+| `saturivo_check_scenarios` | Valida `.saturivo/scenarios/*.json` (o un archivo) con las reglas de la línea de comandos e informa método, modelo, usuarios virtuales, duración, objetivos, nombres de cabeceras y secretos, y si hace falta `--allow-remote` o `--allow-write`. |
+| `saturivo_compare_results` | Compara dos corridas guardadas (`saturivo run --json` o exportadas desde el centro de control): mejora, regresión, estable o no concluyente, con los cambios de p95, rendimiento y errores. |
+| `saturivo_check_setup` | Dice si k6 y Go están instalados, con sus versiones. |
+
+Las tres herramientas solo leen: nunca inician una prueba de carga ni envían pedidos, y nunca devuelven valores de cabeceras, cuerpos ni secretos. Las pruebas de carga siguen en el centro de control y en la línea de comandos, donde las iniciás vos.
 
 ## Diagnóstico de Go
 
