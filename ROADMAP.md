@@ -1,5 +1,10 @@
 # Saturivo — Roadmap
 
+## Delivered in 1.1.0
+
+- [x] MCP server for AI agents (Lola in ArmotuSitio IDE and any MCP client) with three read-only tools: scenario
+      check, saved-run comparison and toolchain check. Starting load tests from an agent is not included.
+
 ## Delivered in 1.0.0
 
 - [x] Guided Control Center with live progress, status bar, KPIs with deltas, latency, status, trend and

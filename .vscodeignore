@@ -8,6 +8,7 @@ docs/**
 *.vsix
 *.vsix.sha256
 tsconfig.json
+tsconfig.mcp.json
 .gitignore
 .vscodeignore
 out/test/**

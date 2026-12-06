@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0] — 2026-12-06
+
+### Added
+
+- **MCP server for AI agents.** Lola in ArmotuSitio IDE, and any MCP client, can now check the scenario files of
+  the project, compare two saved runs and check that k6 and Go are installed. The three tools only read: they
+  never start a load test or send a request, and they return header and secret names, never their values.
+  The IDE finds the server in the installed extension (`out/mcp.mjs`) without any setup.
+
+### Changed
+
+- The command line and the MCP server share one reader for scenario files and one for saved runs.
+- `THIRD_PARTY_NOTICES.md` lists the packages bundled in the MCP server; their license texts ship in
+  `out/mcp-licenses.txt`.
+
 ## [1.0.0] — 2026-12-05
 
 ### Added

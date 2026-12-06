@@ -4,6 +4,7 @@
  * describes the same keys; a test keeps both in step.
  */
 import { createHash } from "node:crypto";
+import { readBoundedRegularTextFile } from "./bounded-file";
 import type { RequestHeader } from "./http-request";
 import type { Scenario, SloDefinition } from "./types";
 import { validateScenario, type TargetPolicy } from "./validation";
@@ -12,6 +13,29 @@ export const SCENARIO_FILE_VERSION = 1;
 export const SCENARIO_DIRECTORY = ".saturivo/scenarios";
 export const SCENARIO_SCHEMA_URL = "https://raw.githubusercontent.com/Drako01/saturivo/main/schemas/scenario.schema.json";
 export const MAX_SCENARIO_FILE_BYTES = 64_000;
+
+/** The file was read, but its content is not a valid scenario. */
+export class InvalidScenarioFileError extends Error {
+  constructor(message: string, readonly notJson = false) {
+    super(message);
+    this.name = "InvalidScenarioFileError";
+  }
+}
+
+/**
+ * Reads and validates one scenario file (the command line and the MCP server).
+ * Read failures keep their own error; content problems are InvalidScenarioFileError.
+ */
+export async function readScenarioFile(file: string, defaultTarget: string, policy: TargetPolicy): Promise<Scenario> {
+  const text = await readBoundedRegularTextFile(file, MAX_SCENARIO_FILE_BYTES);
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new InvalidScenarioFileError("not valid JSON", true); }
+  try {
+    return parseScenarioFile(raw, defaultTarget, policy);
+  } catch (error) {
+    throw new InvalidScenarioFileError(error instanceof Error ? error.message : String(error));
+  }
+}
 
 export const SCENARIO_FILE_KEYS = [
   "$schema", "version", "name", "target", "method", "model", "durationSeconds", "virtualUsers",
